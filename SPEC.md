@@ -1,0 +1,486 @@
+# Margent — Android sentence-focus review app
+
+Feasibility review and implementation spec · 26 Nov 2026
+
+## Feasibility verdict
+
+Everything described is buildable with Claude Code, and nothing needs a paid API. The real engineering cost is not voice: it is keeping rendered Markdown, raw source and annotations aligned through edits. Voice is a device-dependent risk that a one-day spike (milestone M0) retires before anything else is built.
+
+| Feature | Verdict | Why |
+| --- | --- | --- |
+| Sentence follows scroll | Feasible | Compose text layout exposes line geometry. Needs a scroll-to-character mapping so short sentences sharing one line are each selectable (see Reading mode). |
+| Horizontal word stepping | Feasible | Axis-locked drag. Must stay clear of the system back-gesture edges. |
+| Keyboard notes | Feasible | Standard IME insets plus a bottom sheet. |
+| Hold-to-dictate, EN + HU, free | Likely; device-dependent | Android's `SpeechRecognizer` is free to call. Whether Hungarian runs on-device on your phone is checked at runtime via [`RecognitionSupport`](https://developer.android.com/reference/android/speech/RecognitionSupport). The docs warn the default implementation [likely streams audio to remote servers](https://developer.android.com/reference/android/speech/SpeechRecognizer). |
+| Keep audio while transcribing | Feasible on Android 13+ | API 33 added [`EXTRA_AUDIO_SOURCE`](https://developer.android.com/sdk/api_diff/33/changes/android.speech.RecognizerIntent): the app owns the microphone and feeds the recognizer, so one take yields both audio and text. |
+| Audio-only fallback | Feasible | Trivial with `AudioRecord` + `MediaCodec`. |
+| Offline transcription fallback | Feasible, not live | whisper.cpp runs on Android. Stock Whisper small is weak on Hungarian (46.8% WER); a [Hungarian fine-tune](https://huggingface.co/SubZtep/whisper-small-hu) reaches 15.6% WER / 3.3% CER. Text appears only after release. |
+| Annotate rendered and raw Markdown | Feasible; main cost | Needs a parser with source offsets on every node plus a custom renderer. Markwon or a WebView would lose the mapping. |
+| Edit mode with surviving notes | Feasible; needs care | Quote + position anchors with fuzzy re-anchoring. |
+| JSON + zip export | Feasible | Standard library zip. |
+
+## Changes I recommend to the original idea
+
+The concept holds up; these nine changes fix gaps that would bite in daily use.
+
+1. **Reading cursor, not "sentence at the middle".** With a purely geometric rule, two short sentences on the same line can never be selected separately, and the first and last sentences never reach mid-screen. Fix: map scroll position to a character offset (the cursor sweeps left to right across a line as that line scrolls past the focus line), and pad the content top and bottom by the focus-line distance.
+2. **Hysteresis.** Switch sentence only after the cursor has been inside the new sentence for 4 dp of scroll; otherwise the highlight flickers at boundaries during slow scrolling.
+3. **Keep audio and transcript, not either/or.** Recognition will mangle technical terms and Hungarian suffixes. The audio is ground truth and costs about 0.25 MB per minute at 32 kbps mono AAC. Default on, switchable off.
+4. **A tap that stops a fling is not a note tap.** Otherwise every attempt to stop scrolling opens the keyboard.
+5. **Release waits for the final result.** On finger release, call `stopListening()` and keep the sheet in a "finishing…" state for up to 2 s until the final transcript lands; Save is disabled until then.
+6. **Language chip per note (EN / HU).** Default from the document's detected language, then last used. Android 14's automatic language switch is an experiment flag, not a dependency.
+7. **One note per span, overlaps allowed.** A sentence note and a word note inside it may coexist. Tap opens the note for the exact currently selected unit. (Your spec said "sentence or line"; "line" meant word.)
+8. **Code blocks behave like tables.** Block = sentence, line = word, matching the small-table rule (table = sentence, row = word). Tables over 8 rows switch to row = sentence, cell = word, so a large table is not one long jump.
+9. **Export as a W3C Web Annotation subset.** Its quote + position selectors are exactly the robust anchoring this app needs anyway, and the result is readable by existing tooling. Include a snapshot of the document in the zip: offsets are meaningless without the text they point into.
+
+## Platform and stack
+
+Kotlin + Jetpack Compose, minSdk 33 (Android 13), single-activity app, no network permission needed except for optional model download.
+
+| Concern | Choice | Reason |
+| --- | --- | --- |
+| UI | Jetpack Compose, Material 3, dynamic colour | `TextLayoutResult` gives per-line geometry for highlights and the cursor. |
+| Markdown parser | `org.jetbrains:markdown` (GFM flavour) | Start/end source offsets on every AST node, tables included. Fallback: commonmark-java with `IncludeSourceSpans.BLOCKS_AND_INLINES`. |
+| Rendering | Own renderer: `LazyColumn` of blocks, each a `BasicText` with an `AnnotatedString` | Keeps an exact rendered-to-source offset map. No Markwon, no WebView. |
+| Images | Coil 3 | Relative paths resolved against the document's folder when a tree URI is granted; otherwise placeholder. |
+| Segmentation | `android.icu.text.BreakIterator` (sentence + word) + post-pass rules | Built in, locale-aware for `en` and `hu`. |
+| Persistence | Room | Documents, annotations, clips. |
+| File access | Storage Access Framework, persistable URI permissions; `ACTION_VIEW` / `ACTION_SEND` intent filters for `text/markdown`, `text/plain` | Open from Files, Drive, Obsidian etc.; write back in edit mode. |
+| Speech | `SpeechRecognizer` (on-device preferred), audio injected via `EXTRA_AUDIO_SOURCE` | Free; live partial results. |
+| Audio | `AudioRecord` 16 kHz mono PCM → `MediaCodec` AAC → `.m4a` | One capture feeds both file and recognizer. |
+| Offline STT fallback | whisper.cpp via JNI, optional module, model downloaded on demand | Only if M0 shows the system recognizer is inadequate. |
+| Fuzzy anchoring | diff-match-patch (Java port) | `match_main` for re-anchoring quotes. |
+| Serialization / export | kotlinx.serialization, `java.util.zip`, `FileProvider` | — |
+
+Target device: Samsung Galaxy S23 Ultra on Android 16 (compileSdk and targetSdk 36). Every API in this spec is available there, including Android 14's automatic language switch.
+
+**Document sources.** Everything goes through the Storage Access Framework; no cloud SDKs.
+
+| Source | How it is opened | Edit-mode save | Relative images |
+| --- | --- | --- | --- |
+| Phone storage / Downloads | Open file, or Open folder (tree URI) | Yes | Yes, with Open folder |
+| Git checkout on phone | Open folder on the repo directory; the checkout must live in shared storage (e.g. `Documents/`), not in the git app's private folder | Yes; the app never runs git, commit with your git app | Yes |
+| Google Drive | Open file via the Drive document provider | Only if the provider reports `FLAG_SUPPORTS_WRITE`; otherwise Save as copy | No; placeholder shown |
+| OneDrive | Open file via the OneDrive document provider | Same rule as Drive | No; placeholder shown |
+
+The start screen lists recent documents; each keeps its persisted URI permission.
+
+## Document model and segmentation
+
+Units are computed once, in source coordinates, from the AST; both the rendered and the raw view highlight the same units, so an annotation is identical in either view.
+
+**Pipeline:** source string → AST with offsets → render model (blocks, each with rendered text and a piecewise offset map rendered→source) → unit list. A `Unit` is `{kind: SENTENCE | WORD, srcStart, srcEnd, renderedRanges}`; each sentence owns an ordered list of word units. All internal offsets are UTF-16 indices into the source string; export converts to code points.
+
+| Markdown element | Sentence unit | Word units |
+| --- | --- | --- |
+| Paragraph, list item, blockquote | ICU sentences within the block | ICU words |
+| Heading | Whole heading | ICU words |
+| Fenced / indented code block | Whole block | One per line |
+| Table (GFM) | Up to 8 rows: whole table. Larger: each row | Up to 8 rows: one per row, header included. Larger: one per cell |
+| Block image (image alone in its paragraph) | The image | None |
+| Inline image, inline code span, autolink, inline math | Part of its sentence | One word each |
+| Link | Part of its sentence | Words of the link text |
+| HTML block, math block | Whole block | One per line |
+| Thematic break, blank lines | Skipped | — |
+| YAML front matter | Skipped in rendered view; one unit in raw view | One per line |
+
+Plain `.txt`: paragraphs split on blank lines, then ICU sentences and words.
+
+**Word units** are ICU word-iterator segments whose rule status is not `WORD_NONE` (letters, numbers, ideographs); punctuation and spaces are never units. Hyphenated compounds stay one word.
+
+**Sentence post-pass (required, ICU alone gets these wrong):**
+
+- Hungarian ordinals: a digit run followed by `.` is not a sentence end when the next word starts lowercase or is a month name: `2026. november 26.`, `a 3. fejezetben`.
+- Abbreviation lists, case-insensitive, extensible in settings. English: e.g., i.e., etc., vs., cf., Fig., Eq., Sec., Dr., Mr., Ms., No. Hungarian: pl., stb., ill., kb., ún., ld., vö., dr., Kft., Zrt., Bt., u., sz., ford., szerk.
+- No break inside inline code, links, inline math, URLs, decimals or version strings (`v2.0`, `3.14`).
+- A Markdown hard line break does not end a sentence; a blank line or block boundary always does.
+- Sentence segmentation locale: per document, from a language guess (share of `őű` and other Hungarian-specific letters over a threshold), overridable in the top bar.
+
+Segmentation and render-model building run off the main thread; target a 1 MB source in under 500 ms on a mid-range phone.
+
+## Reading mode
+
+The selection is a pure function of scroll position (sentence mode) or of horizontal drag steps (word mode); it is never set by touching text directly.
+
+**Focus line.** A horizontal line at 50% of the viewport height (setting: 35–65%). Content gets top and bottom padding equal to the focus line's distance from each edge, so the first and last sentence can reach it.
+
+**Reading cursor (sentence mode).** Each frame, map the focus line to a source offset, then select the sentence containing it:
+
+```kotlin
+// pure function, unit-tested on the JVM
+fun cursorAt(focusY: Float, layout: DocLayout): Int {
+    val line = layout.visualLineAt(focusY)            // in content coordinates
+    val f = ((focusY - line.top) / line.height).coerceIn(0f, 1f)
+    val r = line.startRendered + (f * (line.endRendered - line.startRendered)).roundToInt()
+    return line.block.toSource(r)                     // rendered -> source offset
+}
+// gaps between blocks map to the nearest preceding unit; images/tables map to their unit
+```
+
+This gives every sentence a slice of scroll proportional to its length on that line, so short sentences sharing a line are each selected in turn. Apply 4 dp hysteresis before switching. Programmatic scrolls (word mode crossing sentences, bring-into-view) set a flag that suppresses cursor updates until the animation ends.
+
+**Word mode.**
+
+- Entered by a drag whose horizontal travel exceeds touch slop and `|dx| > 1.5 × |dy|`. Drag left = next word, drag right = previous word, like turning pages (direction is a setting). The first step selects the sentence's first word (dragging left) or last word (dragging right).
+- One word step per 24 dp of horizontal travel (setting: 16–40 dp). No fling; discrete steps only.
+- Past the last word, continue into the next sentence's first word and smoothly scroll so that sentence sits on the focus line; symmetric at the start.
+- Exit: the next vertical drag beyond touch slop returns to sentence mode; the selected sentence becomes the one containing the current word, with no jump.
+- Ignore drags that start inside `WindowInsets.systemGestures` so the back gesture keeps working.
+- Inside a wide table in the rendered view, horizontal drag still steps rows; the table is shown wrapped, never horizontally scrollable.
+
+**Taps.**
+
+- Tap (no movement past slop, released before the long-press timeout, and not the touch that stopped a fling) → keyboard note on the selected unit.
+- Long press (system timeout, default ≈ 400 ms) → voice note while held. Movement after the long press fires is ignored.
+
+**Highlight styling** (Material 3 colour roles, light and dark):
+
+| State | Style |
+| --- | --- |
+| Selected sentence | `primary` at 10% alpha, per-line rounded rects (4 dp) |
+| Selected word | `primary` at 22% alpha + 2 dp underline; its sentence keeps the 10% tint |
+| Annotated span (not selected) | `tertiary` at 7% alpha + a 4 dp dot in the left gutter |
+| Annotated and selected | Selection tint over annotation tint; gutter dot turns solid |
+| Orphaned annotation | Not shown in text; listed under "Detached notes" |
+
+Highlight changes cross-fade over 120 ms. Haptics: a light segment tick per word step; none on sentence change by default.
+
+**Chrome.** A top bar (file name, Review/Edit switch, Rendered/Raw switch, overflow: Notes list, Export, Settings) that hides on scroll and returns on a short upward scroll. The Notes list shows all annotations in document order; tapping one scrolls its unit to the focus line and selects it.
+
+## Note mode
+
+Note mode freezes the selection and turns scrolling into plain viewing; Save or Cancel returns to reading with the same unit selected.
+
+**The note sheet** sits at the bottom, above the keyboard when it is open (`WindowInsets.ime`). Top to bottom:
+
+- An excerpt of the target unit (first 80 characters, one line, quiet text), with the unit kind (Sentence / Word / Table / Image).
+- The note text field, 1–6 lines, scrolling beyond that. Partial voice results appear inline in a quieter colour until finalised.
+- Clip list, if any: play/pause, duration, delete; the clip's transcript shown beneath it in small text.
+- A row with the EN/HU language chip, a mic state indicator, and Cancel / Save (plus Delete for an existing note).
+
+**Behaviour:**
+
+- On open, scroll so the target unit's bottom sits 16 dp above the sheet; if the unit is taller than the remaining space, align its top to the top of the viewport.
+- While open, vertical scroll moves the view only. The highlight stays on the frozen target.
+- Existing note on the exact same span: its text and clips load for editing. Voice appends, separated by a space (or a newline if the existing text ends with sentence punctuation).
+- Inside the sheet: tap the text field → keyboard; long-press the text field → voice append while held, cursor moved to the end.
+- Save with empty text and no clips deletes the note. Cancel discards changes; Back = Cancel, with a 5-second Undo snackbar if text was typed or dictated.
+- Recording and recognition stop if the app goes to background; whatever was captured is kept in the draft.
+
+**States** (the diagram below is the contract for the UI state machine):
+
+```mermaid
+stateDiagram-v2
+    state Reading {
+        Sentence --> Word: horizontal drag
+        Word --> Sentence: vertical drag
+    }
+    Reading --> Keyboard: tap
+    Reading --> VoiceHeld: long press
+    Keyboard --> VoiceHeld: hold field
+    VoiceHeld --> Finishing: release
+    Finishing --> Idle: final text (max 2 s)
+    Idle --> Keyboard: tap field
+    Idle --> VoiceHeld: hold field
+    Keyboard --> Reading: Save / Cancel
+    Idle --> Reading: Save / Cancel
+```
+
+Note mode (Keyboard, VoiceHeld, Finishing, Idle): selection frozen, scroll moves the view only. Save is disabled in Finishing.
+
+Voice always passes through Finishing, so a note can never be saved with a half-received transcript; Keyboard and Idle accept Save or Cancel.
+
+## Speech recognition
+
+Primary path: the app captures the microphone itself and pipes the same audio to the system recognizer, so every voice note yields live text plus an `.m4a` clip. Fallbacks degrade gracefully and are chosen at runtime, never at build time.
+
+**Capture pipeline (API 33+):**
+
+1. Long press → request `RECORD_AUDIO` on first use → start `AudioRecord` (source `VOICE_RECOGNITION`, 16 kHz, mono, PCM 16-bit).
+2. A capture coroutine tees each buffer to (a) a `MediaCodec` AAC encoder → `MediaMuxer` `.m4a` at 32 kbps, and (b) the write end of `ParcelFileDescriptor.createPipe()`.
+3. Start the recognizer with `EXTRA_AUDIO_SOURCE` = the pipe's read end, plus `EXTRA_AUDIO_SOURCE_CHANNEL_COUNT`, `_ENCODING`, `_SAMPLING_RATE`, `EXTRA_LANGUAGE` (`en-US` or `hu-HU`), `EXTRA_PARTIAL_RESULTS = true`, `EXTRA_LANGUAGE_MODEL = FREE_FORM`.
+4. Request `EXTRA_SEGMENTED_SESSION = EXTRA_AUDIO_SOURCE` so the recognizer does not end on silence while the finger is held; consume `onSegmentResults`, finish on `onEndOfSegmentedSession`. If the recognizer does not support segmented sessions, restart a new session on `onResults` while still held, appending text; the audio file stays continuous.
+5. Release → close the pipe's write end, `stopListening()`, wait up to 2 s for final results, finalise the `.m4a`, attach clip + transcript to the draft.
+
+**Recognizer selection** (all `SpeechRecognizer` calls on the main thread; always `destroy()`):
+
+- If `isOnDeviceRecognitionAvailable()` and `checkRecognitionSupport()` lists the language in installed on-device languages → `createOnDeviceSpeechRecognizer()`.
+- If listed as supported but not installed → offer a one-time `triggerModelDownload()`.
+- Otherwise → `createSpeechRecognizer()` (usually Google, online), only if online recognition is allowed for this document (see Per-document online switch). Otherwise the transcript is deferred.
+
+**Degradation ladder:**
+
+| Level | Condition | Behaviour |
+| --- | --- | --- |
+| L1 | Recognizer accepts injected audio | Live text + clip (the target experience) |
+| L2 | Recognizer ignores `EXTRA_AUDIO_SOURCE` | Recognizer owns the mic: live text, no clip |
+| L3 | Offline, no on-device pack for the language, or online disallowed for this document | Clip saved, transcript pending; filled in later by deferred transcription, or by the whisper.cpp module if installed |
+
+The app stores the detected level per language and shows it in Settings → Voice check, a screen that runs the support queries for `en-US` and `hu-HU` and offers a 5-second test dictation. L2 is detected when the pipe is never read within 1 s of `onReadyForSpeech`.
+
+**Language.** The EN/HU chip sets `EXTRA_LANGUAGE`. Default = document language, then last used per document. On API 34+, an experimental setting enables `EXTRA_ENABLE_LANGUAGE_SWITCH` with allowed languages `[en-US, hu-HU]` for mixed-language notes.
+
+**Per-document online switch.** Document menu → "Allow online speech recognition", default on; it is stored on the document row (`allowOnlineStt`). When off, the mic in the note sheet shows a lock badge and audio never leaves the device: on-device recognition, or a pending transcript.
+
+**Deferred transcription.** A clip recorded without a transcript (offline, no on-device pack, online disallowed, recognizer error) is saved with `transcriptStatus = PENDING`. A `WorkManager` job retries whenever a usable recognizer exists: it decodes the `.m4a` to 16 kHz PCM and feeds it through `EXTRA_AUDIO_SOURCE` exactly like live capture. The online path runs only if the document allows it and the device is connected. The result fills the clip's transcript and is appended to the note text, marked "(transcribed later)", for you to edit. Pending clips show a clock badge; the Notes list can filter for them.
+
+**Samsung specifics (Galaxy S23 Ultra).** The system default recognizer can be Samsung's or Google's. The app lists installed recognition services (`queryIntentServices` with `RecognitionService.SERVICE_INTERFACE`; declare that action in the manifest's `<queries>` for package visibility). You pick one in Settings → Voice, and the app binds it with `createSpeechRecognizer(context, componentName)`. Voice check runs the support queries against each installed service.
+
+**whisper.cpp module (only if M0 shows L3 for Hungarian):** a dynamic feature or separate build flavour; models downloaded on demand to app storage: a Hungarian fine-tuned small model for `hu`, `base.en` or `small.en` for English. Transcription runs in a foreground service after release; text replaces the clip's placeholder transcript when done.
+
+## Annotation storage and anchoring
+
+Each annotation stores both a position and a quote with context, so it survives in-app edits exactly and external edits approximately.
+
+**Target of an annotation:** `unitKind` (SENTENCE / WORD), `start`, `end` (source UTF-16 offsets), `exact` (the quoted source text), `prefix` and `suffix` (up to 32 characters each, from the source).
+
+**Document identity:** a document row keyed by its persisted URI, with display name, SHA-256 of the content at last open, and last-opened time. Annotations live in the app's database, not next to the file; export is the portable form.
+
+**In-app edits (edit mode):** every text change is a `replace(range, newText)`. Annotations entirely after the range shift by the length delta; entirely before stay; overlapping ones clip to the surviving text, and are marked orphaned if nothing survives. `exact`, `prefix`, `suffix` are refreshed on save.
+
+**External edits (hash changed on open)** — re-anchor each annotation in order, stopping at the first success:
+
+1. Text at `[start, end)` equals `exact` → keep.
+2. Exact occurrences of `exact` in the new text: pick the one whose surrounding text best matches `prefix`/`suffix`, ties broken by distance from the old `start`.
+3. Fuzzy: diff-match-patch `match_main` near the old `start` (threshold 0.4); for quotes over 32 characters, match the first and last 32 characters separately and take the span between.
+4. Otherwise → orphaned: kept, listed under "Detached notes", exported with `"status": "orphaned"`.
+
+**Annotation ↔ unit matching.** A unit shows "has note" when an annotation's span equals the unit's span after trimming surrounding whitespace. A re-anchored span that no longer matches any unit is still drawn as an annotation highlight, but opens only from the Notes list. Tapping a unit always opens or creates the note for that exact unit.
+
+**Room schema:**
+
+| Table | Columns |
+| --- | --- |
+| `document` | `id` PK, `uri` unique, `displayName`, `contentSha256`, `lastOpenedAt`, `languageOverride`, allowOnlineStt |
+| `annotation` | `id` (UUID) PK, `documentId` FK, `unitKind`, `start`, `end`, `exact`, `prefix`, `suffix`, `text`, `language`, `status` (ANCHORED / ORPHANED), `createdAt`, `modifiedAt` |
+| `clip` | `id` (UUID) PK, `annotationId` FK, `fileName`, `durationMs`, `transcript`, `language`, `recognizerLevel`, transcriptStatus (DONE / PENDING / FAILED), `createdAt`, `position` |
+
+Clips live in `filesDir/clips/<annotationId>/<clipId>.m4a`; deleting a clip or annotation deletes its files in the same transaction (delete files after commit; a startup sweep removes strays).
+
+## Edit mode and the two review views
+
+Three views of one source string: Rendered review, Raw review, and Edit. Switching between them keeps the current unit at the focus line.
+
+**Rendered review.** The custom Compose renderer. Supported: CommonMark + GFM (tables, task lists, strikethrough, autolinks), fenced code with a monospace style (no syntax highlighting in v1), block and inline images, blockquotes, nested lists. Unsupported HTML is shown as its raw text in a quiet style. Task-list checkboxes are display-only.
+
+**Raw review.** The source text in the reading font (monospace optional), Markdown punctuation in a quieter colour, soft-wrapped. Same units, same highlights; a sentence's highlight covers its markup characters too.
+
+**Edit mode.**
+
+- A full-screen `BasicTextField` on the source, using the `TextFieldState` API, with undo/redo and an optional monospace font.
+- Annotated spans keep their faint tint (via an output transformation); no sentence selection, no note gestures.
+- Annotation offsets are transformed live on every change (see anchoring).
+- Save writes back through SAF (`openOutputStream(uri, "wt")`). Before writing, re-hash the file on disk; if it changed since open, offer Overwrite / Save as copy / Cancel.
+- Leaving edit mode with unsaved changes prompts Save / Discard / Stay. Units are re-segmented after leaving edit mode, in the background.
+
+**Size limits.** Smooth scrolling and selection up to 1 MB of source. Above that, open read-only in Raw review with a warning.
+
+## Export format
+
+Export produces one zip: a JSON file that is a valid subset of the [W3C Web Annotation Data Model](https://www.w3.org/TR/annotation-model/), a snapshot of the document it points into, and the audio clips.
+
+**Trigger:** overflow → Export → options (include document snapshot: on; include audio: on; include orphaned notes: on) → Share sheet (`FileProvider`) or Save to… (`ACTION_CREATE_DOCUMENT`).
+
+**Zip layout:**
+
+```text
+margent-<docname>-<yyyyMMdd-HHmm>.zip
+  annotations.json
+  document.md                      # source exactly as annotated (original extension kept)
+  audio/<annotationId>/<clipId>.m4a
+```
+
+**annotations.json:**
+
+```json
+{
+  "@context": "http://www.w3.org/ns/anno.jsonld",
+  "type": "AnnotationCollection",
+  "generator": { "name": "Margent", "version": "1.0", "format": "margent-export/1" },
+  "generated": "2026-11-26T18:40:00+01:00",
+  "document": {
+    "file": "document.md",
+    "originalName": "review-notes.md",
+    "format": "text/markdown",
+    "sha256": "9f2c…",
+    "lengthCodePoints": 18342,
+    "language": "hu"
+  },
+  "items": [
+    {
+      "id": "urn:uuid:5b0e6a0c-1d1f-4c55-9a7e-3f0c2b1d9e10",
+      "type": "Annotation",
+      "created": "2026-11-26T18:12:03+01:00",
+      "modified": "2026-11-26T18:14:40+01:00",
+      "status": "anchored",
+      "target": {
+        "source": "document.md",
+        "unit": "sentence",
+        "selector": [
+          { "type": "TextPositionSelector", "start": 1204, "end": 1291 },
+          { "type": "TextQuoteSelector", "exact": "…", "prefix": "…", "suffix": "…" }
+        ]
+      },
+      "body": [
+        { "type": "TextualBody", "value": "Ez a mondat kétértelmű.", "language": "hu", "format": "text/plain" },
+        {
+          "id": "audio/5b0e6a0c-…/c1.m4a",
+          "type": "Sound",
+          "format": "audio/mp4",
+          "duration": 7.4,
+          "transcript": "ez a mondat kétértelmű",
+          "language": "hu"
+        }
+      ]
+    }
+  ]
+}
+```
+
+**Rules:**
+
+- `start` / `end` count Unicode code points into `document.md`, as the W3C spec requires (convert from UTF-16 at export).
+- `prefix` / `suffix` are up to 32 code points each.
+- Items are sorted by `start`; orphaned items come last with no `TextPositionSelector`.
+- Fields not in the W3C vocabulary (`status`, `unit`, `transcript`, `document`, `generator.format`) are extensions; consumers that only know W3C ignore them.
+- Bump `margent-export/N` on any breaking change; never change the meaning of an existing field.
+
+**Import (v1).** Overflow → Import → pick a `margent-*.zip`:
+
+1. Check `generator.format`; refuse an unknown major version.
+2. Find the target: a known document whose content SHA-256 equals `document.sha256`. Otherwise ask: pick a recent document, or open the bundled `document.md` as a read-only copy (Save as to make it editable).
+3. If the target's text differs from the snapshot, re-anchor every item with the external-edit algorithm, using its quote selector.
+4. Merge by annotation `id`: new ids are added; for an existing id the later `modified` wins; clips are merged by clip id.
+5. Copy audio into `filesDir/clips/` and show a summary: added, updated, orphaned.
+
+Acceptance: export, uninstall, reinstall, import reproduces every annotation and clip (audio byte-identical).
+
+## Claude Code round trip
+
+Margent registers as a Markdown handler, and shares a review back as annotated Markdown that Claude reads directly; the zip stays the full-fidelity option.
+
+**Receiving files.**
+
+- `ACTION_VIEW` (scheme `content` and `file`) for `text/markdown`, `text/x-markdown`, `text/plain`. Also `application/octet-stream`, accepted only when the display name (`OpenableColumns.DISPLAY_NAME`) ends in `.md`, `.markdown` or `.txt`.
+- `ACTION_SEND` with the same types: `EXTRA_STREAM` opens the file; `EXTRA_TEXT` alone creates an app-local document named after its first heading, or "Shared text \<date>.md".
+- `ACTION_SEND_MULTIPLE`: opens the first Markdown file; the rest go to Recents.
+- Start screen: "New from clipboard", for when Claude puts the text in the chat rather than in a file.
+- Shared URIs are temporary grants. On receive, copy the content into app storage and identify the document by hash. Save-back to the original is offered only if `takePersistableUriPermission` succeeds; otherwise edits go to the local copy and "Save as".
+- Android picks handlers by MIME type, not extension. If the sending app labels a file `application/octet-stream`, Margent still shows under "Open with" but may not be eligible as the default.
+
+**Sharing back: overflow → Share review.**
+
+| Format | MIME | Contents | Best for |
+| --- | --- | --- | --- |
+| Annotated Markdown (default) | `text/markdown` | The document with notes inline as [CriticMarkup](https://github.com/CriticMarkup/CriticMarkup-toolkit) | Asking Claude to revise the text |
+| Notes only | `text/markdown` | Numbered list of quote + note | Long documents; fewer tokens |
+| Bundle | `application/zip` | The export described above | Archive, import, audio |
+
+The share dialog has an optional "Instruction for Claude" field (e.g. "Revise per these notes; change nothing else"), stored per document and placed at the top of the review. Markdown reviews are sent via `FileProvider` as `<docname>.review.md` and, under 100 KB, also as `EXTRA_TEXT`, so text-only targets receive them. "Copy review" puts the same text on the clipboard.
+
+**Annotated Markdown format:**
+
+```markdown
+---
+margent: review/1
+document: plan.md
+sha256: 9f2c…
+reviewed: 2026-11-26T22:10:00+01:00
+notes: 3
+---
+<!-- Margent review. {==text==}{>>note<<} = a reviewer note on the highlighted text (CriticMarkup). -->
+
+> Instruction: Revise per these notes; change nothing else.
+
+The rollout starts in March. {==Every team migrates in one weekend.==}{>>Unrealistic; stage it by team.<<} Support stays on call.
+```
+
+- Notes go inline only in prose blocks: paragraphs, headings, list items, blockquotes. Notes on tables, code blocks, images, HTML and math blocks go in a final `## Notes on blocks` list, each with its source line range and the quoted first line.
+- A word note inside a sentence that also has a note: the word gets `{==word==}{>>…<<}`; the sentence note follows the sentence as `{>>(sentence) …<<}`.
+- Voice notes use their transcript, prefixed `(voice)`. A pending transcript becomes `{>>(voice note, not transcribed; audio in the bundle)<<}`.
+- Detached notes are listed at the end under `## Detached notes`, with their stored quote.
+- If the source already contains CriticMarkup delimiters, the dialog switches to Notes only and says why.
+
+**Acceptance:** a review shared from Margent and pasted back into a fresh Claude Code session lets it apply every inline note without asking where the note belongs; the front matter's `sha256` matches the reviewed source.
+
+## Architecture
+
+All logic that can be pure is pure Kotlin in a JVM module with no Android dependencies, so segmentation, cursor mapping, anchoring and export are unit-tested without an emulator.
+
+```text
+:core            pure Kotlin/JVM, no Android imports
+  model/         Unit, Block, RenderModel, OffsetMap, Annotation, Clip
+  parse/         MarkdownParser (jetbrains markdown -> Blocks with offsets), PlainTextParser
+  segment/       Segmenter interface; post-pass rules (ordinals, abbreviations, no-break zones)
+  cursor/        cursorAt(), hysteresis, word stepping (pure functions over a DocLayout interface)
+  anchor/        EditTransformer, ReAnchorer (diff-match-patch)
+  export/        W3C JSON model + writer, code-point conversion, zip assembly
+:app             Android
+  data/          Room DB, DAOs, DocumentRepository, ClipStore
+  segment/       IcuSegmenter (android.icu BreakIterator) implementing core Segmenter
+  ui/reader/     ReaderScreen, RenderedView, RawView, highlight drawing, gesture handling
+  ui/note/       NoteSheet, NoteViewModel (state machine below)
+  ui/edit/       EditorScreen
+  ui/notes/      Notes list, Detached notes
+  ui/settings/   Settings, Voice check
+  voice/         AudioCapture (AudioRecord + tee), AacEncoder, RecognizerController, LevelProbe
+  io/            SAF open/save, intent handling, FileProvider export
+:whisper         optional: JNI wrapper, model download, TranscribeService
+```
+
+- State: one `ReaderViewModel` per open document exposing `StateFlow<ReaderState>` (mode, view, selection, annotations, layout); `NoteViewModel` owns the note state machine.
+- The `Segmenter` interface lets `:core` tests run with a JVM ICU4J implementation (`com.ibm.icu:icu4j`) that matches Android's behaviour closely enough for tests; on-device tests confirm parity on the fixture corpus.
+- No DI framework needed; a small manual container in `Application` is enough at this size.
+
+## Milestones and acceptance tests
+
+Build in this order; each milestone ends with a usable app on your phone, and M0 decides how much of the voice ladder to build.
+
+1. **M0 — Voice spike (throwaway app).** One screen: hold a button, dictate. Report for `en-US` and `hu-HU`: on-device support (installed / downloadable / none), whether injected audio via `EXTRA_AUDIO_SOURCE` is consumed, whether segmented sessions work, partial-result latency. On the S23 Ultra, run it against every installed recognition service (Samsung's and Google's), online and in airplane mode. Also check which share types the Claude app accepts (\`.md\`, \`.zip\`, plain text) and what MIME type it uses when it hands a file to "Open with". *Gate:* if Hungarian lands at L1 or L2, skip `:whisper` until later.
+2. **M1 — Reader core.** Open `.md`/`.txt` via SAF and intents, Raw review only, segmentation, reading cursor, sentence and word modes, highlight styling, settings for focus line and step size.
+3. **M2 — Keyboard notes.** Note sheet, Room persistence, annotated highlights, Notes list.
+4. **M3 — Voice notes.** Capture pipeline, recognizer selection, degradation ladder, clip playback, Voice check screen.
+5. **M4 — Rendered review.** Custom renderer, offset maps, Rendered/Raw switch keeping position, images, tables and code blocks as units.
+6. **M5 — Edit mode.** Editor, live offset transformation, SAF write-back with conflict check, external-change re-anchoring, Detached notes.
+7. **M6 — Export.** W3C JSON, zip, share/save; import with merge and re-anchoring; Share review in all three formats.
+
+**Acceptance tests** (JVM unless marked device):
+
+- [ ] Segmentation fixtures: `2026. november 26-án érkezett.` is one sentence; `Ld. a 3. fejezetet, pl. a 2. ábrát.` is one sentence; `See Fig. 2, e.g. the left panel. Then stop.` is two; a URL and `v2.0.1` never split.
+- [ ] Unit mapping: for every unit in a 30-document fixture corpus, the rendered text of the unit maps back to a source span that contains it, and raw/rendered views select identical source spans.
+- [ ] Cursor: on a line containing three short sentences, scrolling one line height selects each in order; first and last sentences of a document are reachable.
+- [ ] Word stepping: 24 dp steps move exactly one word; crossing a sentence end selects the next sentence's first word; a subsequent vertical drag restores sentence mode on that sentence.
+- [ ] Tapping to stop a fling does not open the note sheet (device).
+- [ ] Anchoring: random edit sequences (insert/delete/replace, 1 000 runs) keep every non-orphaned annotation's `exact` equal to the text at its span.
+- [ ] Re-anchoring: after an external edit that inserts a paragraph above and fixes a typo inside the quote, the annotation re-anchors to the right sentence.
+- [ ] Voice (device): a 20-second Hungarian dictation held continuously with pauses produces one note with continuous text and one continuous clip.
+- [ ] Export: `annotations.json` validates against a JSON Schema in the repo; code-point offsets into `document.md` reproduce each `exact` for text with emoji and Hungarian accents.
+
+**How to hand this to Claude Code:**
+
+- Save this doc as `SPEC.md` in an empty repo, and ask Claude Code to start with M0 as a separate module, then M1.
+- Add a `CLAUDE.md` with: "Read SPEC.md before every task. Keep `:core` free of Android imports. Every pure function in `:core` gets JVM tests before UI work. Work one milestone at a time; stop for review at the end of each."
+- Ask it to create the segmentation fixture corpus first, including real review documents in both languages; in a public repo, keep those in a gitignored \`fixtures-private/\` folder.
+
+## Decisions
+
+Answered on 26 Nov 2026; the sections above already reflect them.
+
+| Question | Decision |
+| --- | --- |
+| Phone | Samsung Galaxy S23 Ultra, Android 16 |
+| Online speech recognition | Per-document switch, default on; offline or disallowed → clip saved, transcript deferred |
+| Document sources | Phone storage, Git checkout, Google Drive, OneDrive |
+| "Sentence or line" | "Line" meant word |
+| Tables | Adaptive: up to 8 rows, table = sentence and row = word; larger, row = sentence and cell = word |
+| Annotation storage | App database + export; no sidecar files |
+| Import | Supported in v1, with merge and re-anchoring |
+
+## Sources
+
+- [RecognizerIntent API 33 changes (EXTRA\_AUDIO\_SOURCE, EXTRA\_SEGMENTED\_SESSION)](https://developer.android.com/sdk/api_diff/33/changes/android.speech.RecognizerIntent)
+- [RecognizerIntent API 34 changes (language detection and switch)](https://developer.android.com/sdk/api_diff/34/changes/android.speech.RecognizerIntent)
+- [SpeechRecognizer reference](https://developer.android.com/reference/android/speech/SpeechRecognizer)
+- [RecognitionSupport reference](https://developer.android.com/reference/android/speech/RecognitionSupport)
+- [whisper-small-hu model card (Hungarian WER/CER)](https://huggingface.co/SubZtep/whisper-small-hu)
+- [W3C Web Annotation Data Model](https://www.w3.org/TR/annotation-model/)
