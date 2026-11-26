@@ -24,6 +24,11 @@ import app.margent.core.model.UnitKind
 import app.margent.core.note.NoteEvent
 import app.margent.core.note.NoteMachine
 import app.margent.core.note.NoteState
+import app.margent.core.note.NoteText
+import app.margent.core.voice.VoiceLevel
+import app.margent.voice.TakeResult
+import app.margent.voice.TranscribeWorker
+import app.margent.voice.VoiceTake
 import app.margent.data.Clip
 import app.margent.data.DocumentEntity
 import kotlinx.coroutines.Dispatchers
@@ -120,6 +125,7 @@ class ReaderViewModel(app: Application, private val documentId: Long) : AndroidV
                     )
                 }
                 val previous = (_state.value as? ReaderState.Ready)?.doc
+                _onlineAllowed.value = loaded.entity.allowOnlineStt
                 _state.value = ReaderState.Ready(loaded)
                 // Re-segmenting (language switch) keeps the reader on the same text.
                 if (previous != null && _selection.value.sentence >= 0 && loaded.sentences.isNotEmpty()) {
@@ -302,6 +308,7 @@ class ReaderViewModel(app: Application, private val documentId: Long) : AndroidV
                     modifiedAt = now,
                 )
                 container.annotations.save(docId, a, draft.clips)
+                if (draft.clips.any { it.transcriptStatus == "PENDING" }) TranscribeWorker.enqueue(getApplication())
             }
         }
         closeNote(NoteEvent.SAVE)
@@ -342,6 +349,113 @@ class ReaderViewModel(app: Application, private val documentId: Long) : AndroidV
         undoJob?.cancel()
         _note.value = draft
         transition(NoteEvent.TAP_UNIT)
+    }
+
+    // ── Voice (SPEC.md → Speech recognition) ─────────────────────────────────
+
+    private var take: VoiceTake? = null
+    private val _voiceLevel = MutableStateFlow<VoiceLevel?>(null)
+    val voiceLevel: StateFlow<VoiceLevel?> = _voiceLevel.asStateFlow()
+    private val _recordingSince = MutableStateFlow<Long?>(null)
+    val recordingSince: StateFlow<Long?> = _recordingSince.asStateFlow()
+
+    private val _onlineAllowed = MutableStateFlow(true)
+    val onlineAllowed: StateFlow<Boolean> = _onlineAllowed.asStateFlow()
+
+    fun setOnlineAllowed(allow: Boolean) {
+        _onlineAllowed.value = allow
+        viewModelScope.launch { container.documents.setAllowOnline(documentId, allow) }
+    }
+
+    /**
+     * Starts a take: from the unit's long press (the note opened in VOICE_HELD) or from holding
+     * the note field (HOLD_FIELD). Returns false when nothing was started.
+     */
+    fun startVoice(fromField: Boolean): Boolean {
+        val draft = _note.value ?: return false
+        if (fromField && !transition(NoteEvent.HOLD_FIELD)) return false
+        if (_noteState.value != NoteState.VOICE_HELD) return false
+        val clipId = UUID.randomUUID().toString()
+        val file = container.annotations.clipFile(draft.id, clipId)
+        val vs = container.voiceSettings
+        val choice = vs.choice()
+        val lang = draft.language
+        _voiceLevel.value = null
+        _recordingSince.value = android.os.SystemClock.elapsedRealtime()
+        take = VoiceTake(
+            context = getApplication(),
+            choice = choice,
+            language = lang,
+            onlineAllowed = _onlineAllowed.value,
+            keepAudio = vs.state.value.keepAudio,
+            knownLevel = vs.level(choice.key, lang),
+            languageSwitch = vs.state.value.languageSwitch,
+            clipFile = file,
+            scope = viewModelScope,
+            onPartial = { p -> updateDraft { it.copy(partial = p) } },
+            onSegment = { seg -> updateDraft { it.copy(text = NoteText.appendDictation(it.text, seg), partial = "") } },
+            onLevel = { level ->
+                _voiceLevel.value = level
+                if (level != VoiceLevel.L3) vs.recordLevel(choice.key, lang, level)
+            },
+            onDone = { result -> onTakeDone(clipId, lang, result) },
+        ).also { it.start() }
+        container.stopActiveVoice = ::releaseVoice
+        return true
+    }
+
+    /** Finger up (or the app went to the background): Finishing until the final text lands. */
+    fun releaseVoice() {
+        if (_noteState.value != NoteState.VOICE_HELD) return
+        transition(NoteEvent.RELEASE)
+        _recordingSince.value = null
+        take?.release() ?: onTakeDone("", "", null)
+    }
+
+    /** The take could not start (no microphone permission): settle in Idle. */
+    fun abortVoiceStart() {
+        if (_noteState.value == NoteState.VOICE_HELD) transition(NoteEvent.RELEASE)
+        _recordingSince.value = null
+        if (_noteState.value == NoteState.FINISHING) transition(NoteEvent.FINAL_TEXT)
+    }
+
+    private fun onTakeDone(clipId: String, language: String, result: TakeResult?) {
+        take = null
+        if (container.stopActiveVoice == ::releaseVoice) container.stopActiveVoice = null
+        if (result?.clip != null) {
+            updateDraft { d ->
+                val clip = Clip(
+                    id = clipId,
+                    annotationId = d.id,
+                    fileName = result.clip.name,
+                    durationMs = result.durationMs,
+                    transcript = result.transcript,
+                    language = language,
+                    level = result.level.name,
+                    transcriptStatus = when {
+                        result.pending -> "PENDING"
+                        result.failed -> "FAILED"
+                        else -> "DONE"
+                    },
+                    createdAt = System.currentTimeMillis(),
+                    position = d.clips.size,
+                )
+                d.copy(clips = d.clips + clip, partial = "")
+            }
+        } else {
+            updateDraft { it.copy(partial = "") }
+        }
+        if (_noteState.value == NoteState.FINISHING) transition(NoteEvent.FINAL_TEXT)
+    }
+
+    fun removeClip(clipId: String) {
+        container.clipPlayer.stop()
+        updateDraft { d -> d.copy(clips = d.clips.filter { it.id != clipId }.mapIndexed { i, c -> c.copy(position = i) }) }
+    }
+
+    override fun onCleared() {
+        take?.release()
+        container.clipPlayer.stop()
     }
 
     private fun closeNote(event: NoteEvent) {

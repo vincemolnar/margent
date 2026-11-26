@@ -81,6 +81,11 @@ class DocumentRepository(private val context: Context, private val dao: Document
         OpenedDocument(updated, decode(bytes))
     }
 
+    /** SPEC.md → Per-document online switch. */
+    suspend fun setAllowOnline(id: Long, allow: Boolean) = withContext(Dispatchers.IO) {
+        dao.byId(id)?.let { dao.update(it.copy(allowOnlineStt = allow)) }
+    }
+
     suspend fun setLanguage(id: Long, language: String?) = withContext(Dispatchers.IO) {
         dao.byId(id)?.let { dao.update(it.copy(languageOverride = language)) }
     }

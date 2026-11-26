@@ -24,7 +24,12 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.Text
 import app.margent.ui.reader.ReaderScreen
+import app.margent.ui.reader.rememberVoiceHooks
+import app.margent.ui.settings.VoiceCheckScreen
+import app.margent.ui.settings.VoiceSettingsSection
 import app.margent.ui.reader.ReaderViewModel
 import app.margent.ui.settings.SettingsScreen
 import app.margent.ui.start.StartScreen
@@ -36,6 +41,7 @@ sealed interface Screen {
     data object Start : Screen
     data class Reader(val documentId: Long) : Screen
     data class Settings(val back: Screen) : Screen
+    data class VoiceCheck(val back: Screen) : Screen
 }
 
 /** Navigation state that survives configuration changes. */
@@ -70,6 +76,12 @@ class MainActivity : ComponentActivity() {
         setContent { MargentTheme { Surface(Modifier.fillMaxSize()) { Root() } } }
     }
 
+    /** SPEC.md → Note mode: recording and recognition stop when the app goes to the background. */
+    override fun onStop() {
+        super.onStop()
+        app.stopActiveVoice?.invoke()
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         handleIntent(intent)
@@ -99,16 +111,33 @@ class MainActivity : ComponentActivity() {
                     key = "reader-${s.documentId}",
                     factory = ReaderViewModel.factory(application, s.documentId),
                 )
+                val online by vm.onlineAllowed.collectAsStateWithLifecycle()
                 ReaderScreen(
                     vm = vm,
                     settings = settings,
                     onBack = { nav.go(Screen.Start) },
                     onOpenSettings = { nav.go(Screen.Settings(s)) },
+                    voice = rememberVoiceHooks(vm),
+                    extraMenu = { close ->
+                        DropdownMenuItem(
+                            text = { Text((if (online) "✓ " else "✗ ") + "Allow online speech recognition") },
+                            onClick = {
+                                close()
+                                vm.setOnlineAllowed(!online)
+                            },
+                        )
+                    },
                 )
             }
             is Screen.Settings -> {
                 BackHandler { nav.go(s.back) }
-                SettingsScreen(settings = settings, onChange = app.settings::update, onBack = { nav.go(s.back) })
+                SettingsScreen(settings = settings, onChange = app.settings::update, onBack = { nav.go(s.back) }) {
+                    VoiceSettingsSection(onVoiceCheck = { nav.go(Screen.VoiceCheck(s)) })
+                }
+            }
+            is Screen.VoiceCheck -> {
+                BackHandler { nav.go(s.back) }
+                VoiceCheckScreen(onBack = { nav.go(s.back) })
             }
         }
     }
