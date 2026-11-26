@@ -65,4 +65,12 @@ object Support {
             }
         }
     }
+
+    /** The raw lists, so a "none" verdict can be checked by eye. */
+    fun formatLists(lists: SupportLists): String = buildString {
+        appendLine("    installed: ${lists.installedOnDevice.sorted()}")
+        appendLine("    pending: ${lists.pendingOnDevice.sorted()}")
+        appendLine("    downloadable: ${lists.supportedOnDevice.sorted()}")
+        append("    online: ${lists.online.sorted()}")
+    }
 }

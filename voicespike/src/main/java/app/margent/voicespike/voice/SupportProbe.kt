@@ -54,7 +54,8 @@ object SupportProbe {
             }
             return when {
                 outcome == null -> "${option.label} · $lang: no answer within 5 s"
-                outcome.isSuccess -> Support.format(option.label, lang, outcome.getOrThrow())
+                outcome.isSuccess -> Support.format(option.label, lang, outcome.getOrThrow()) + "\n" +
+                    Support.formatLists(outcome.getOrThrow())
                 else -> "${option.label} · $lang: error ${ErrorNames.of((outcome.exceptionOrNull() as SupportError).code)}"
             }
         } catch (t: Throwable) {

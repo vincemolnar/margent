@@ -69,6 +69,11 @@ class MainActivity : ComponentActivity() {
 
     private fun logIncoming(intent: Intent?) {
         intent ?: return
+        // adb shell am start -n …/.MainActivity -e spike_action check_support
+        if (intent.getStringExtra("spike_action") == "check_support") {
+            vm.checkSupportAll()
+            return
+        }
         val description = ShareProbe.describeIncoming(this, intent) ?: return
         vm.incoming(description)
         Toast.makeText(this, "Incoming ${intent.action?.substringAfterLast('.')} logged in the report", Toast.LENGTH_LONG).show()
