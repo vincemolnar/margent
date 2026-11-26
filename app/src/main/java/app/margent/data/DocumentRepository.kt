@@ -14,9 +14,25 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-/** The text of an opened document plus its row. */
-class OpenedDocument(val entity: DocumentEntity, val text: String) {
+/**
+ * The text of an opened document plus its row. [previousSha256] is the content hash stored at
+ * the last open or save: when it differs from the current one, the file changed outside the
+ * app and its annotations need re-anchoring (SPEC.md → External edits).
+ */
+class OpenedDocument(val entity: DocumentEntity, val text: String, val previousSha256: String) {
     val isMarkdown: Boolean get() = !entity.displayName.lowercase().endsWith(".txt")
+    val changedOutside: Boolean get() = previousSha256 != entity.contentSha256
+}
+
+/** Outcome of writing a document back (SPEC.md → Edit mode → Save). */
+sealed interface SaveResult {
+    data class Saved(val sha256: String) : SaveResult
+
+    /** The file changed on disk since it was opened: Overwrite / Save as copy / Cancel. */
+    data object Conflict : SaveResult
+
+    /** No write permission on the original (shared or read-only provider): Save as copy. */
+    data object NotWritable : SaveResult
 }
 
 class OpenFailure(message: String) : Exception(message)
@@ -78,7 +94,54 @@ class DocumentRepository(private val context: Context, private val dao: Document
         val sha = sha256(bytes)
         val updated = e.copy(lastOpenedAt = System.currentTimeMillis(), contentSha256 = sha)
         dao.update(updated)
-        OpenedDocument(updated, decode(bytes))
+        OpenedDocument(updated, decode(bytes), e.contentSha256)
+    }
+
+    /**
+     * Writes [text] back (SPEC.md → Edit mode). The file on disk is re-hashed first; if it is
+     * no longer [expectedSha], the result is a conflict unless [overwrite]. App-storage copies
+     * are always writable; an original without write permission is not.
+     */
+    suspend fun save(id: Long, text: String, expectedSha: String, overwrite: Boolean): SaveResult = withContext(Dispatchers.IO) {
+        val e = dao.byId(id) ?: throw OpenFailure("Document $id no longer exists")
+        val bytes = text.toByteArray(Charsets.UTF_8)
+        val sha = sha256(bytes)
+        val local = e.localPath
+        if (local != null) {
+            File(local).writeBytes(bytes)
+        } else {
+            if (!e.canWrite) return@withContext SaveResult.NotWritable
+            val uri = Uri.parse(e.uri)
+            val onDisk = runCatching { sha256(read(uri)) }.getOrNull()
+            if (onDisk != null && onDisk != expectedSha && !overwrite) return@withContext SaveResult.Conflict
+            val out = runCatching { resolver.openOutputStream(uri, "wt") }.getOrNull() ?: return@withContext SaveResult.NotWritable
+            out.use { it.write(bytes) }
+        }
+        dao.update(e.copy(contentSha256 = sha, lastOpenedAt = System.currentTimeMillis()))
+        SaveResult.Saved(sha)
+    }
+
+    /**
+     * Save as copy: writes [text] to [target] (from ACTION_CREATE_DOCUMENT), and this document
+     * from now on is that file, annotations included.
+     */
+    suspend fun saveAsCopy(id: Long, text: String, target: Uri): SaveResult = withContext(Dispatchers.IO) {
+        val e = dao.byId(id) ?: throw OpenFailure("Document $id no longer exists")
+        val readWrite = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+        runCatching { resolver.takePersistableUriPermission(target, readWrite) }
+        val bytes = text.toByteArray(Charsets.UTF_8)
+        val out = resolver.openOutputStream(target, "wt") ?: return@withContext SaveResult.NotWritable
+        out.use { it.write(bytes) }
+        val sha = sha256(bytes)
+        dao.byUri(target.toString())?.takeIf { it.id != id }?.let { dao.delete(it.id) }
+        e.localPath?.let { File(it).delete() }
+        dao.update(
+            e.copy(
+                uri = target.toString(), displayName = displayName(target), contentSha256 = sha,
+                localPath = null, canWrite = true, lastOpenedAt = System.currentTimeMillis(),
+            ),
+        )
+        SaveResult.Saved(sha)
     }
 
     /** SPEC.md → Per-document online switch. */
@@ -97,7 +160,8 @@ class DocumentRepository(private val context: Context, private val dao: Document
         val existing = dao.byUri(uri.toString())
         val now = System.currentTimeMillis()
         return if (existing != null) {
-            dao.update(existing.copy(displayName = name, contentSha256 = sha, lastOpenedAt = now, canWrite = canWrite || existing.canWrite))
+            // The stored hash is left alone: load() compares it to detect external edits.
+            dao.update(existing.copy(displayName = name, lastOpenedAt = now, canWrite = canWrite || existing.canWrite))
             existing.id
         } else {
             check(persistable)

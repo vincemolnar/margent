@@ -82,7 +82,7 @@ Units are computed once, in source coordinates, from the AST; both the rendered 
 | Link | Part of its sentence | Words of the link text |
 | HTML block, math block | Whole block | One per line |
 | Thematic break, blank lines | Skipped | — |
-| YAML front matter | Skipped in rendered view; one unit in raw view | One per line |
+| YAML front matter (`---` on line 1, closed by `---` or `...`, every line in between YAML-shaped: key, list item, comment, indented or blank) | Skipped in rendered view; one unit in raw view | One per line |
 
 Plain `.txt`: paragraphs split on blank lines, then ICU sentences and words.
 

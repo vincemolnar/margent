@@ -66,6 +66,14 @@ class RenderModelTest {
     }
 
     @Test
+    fun frontMatterMustLookLikeYaml() {
+        assertEquals(BlockKind.FRONT_MATTER, blocks("---\ntitle: x\ntags:\n  - a\n# comment\n---\n# H\n").first().kind)
+        // An unclosed block followed by prose and a later thematic break is not front matter.
+        val broken = "---\ntitle: x\n---Bi\n# Heading\n\nSome prose sentence here.\n\n---\n\nEnd."
+        assertEquals(BlockKind.RULE, blocks(broken).first().kind)
+    }
+
+    @Test
     fun rulesAndImagesAreBlocks() {
         val bs = blocks("One.\n\n---\n\n![Diagram](d.png)\n")
         assertEquals(listOf(BlockKind.PROSE, BlockKind.RULE, BlockKind.IMAGE), bs.map { it.kind })

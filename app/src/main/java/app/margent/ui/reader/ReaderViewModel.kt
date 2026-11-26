@@ -16,7 +16,14 @@ import app.margent.core.model.Sentence
 import app.margent.core.model.Span
 import app.margent.core.segment.DocumentBuilder
 import app.margent.core.segment.SentenceRules
+import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.text.TextRange
+import app.margent.core.anchor.EditTransformer
+import app.margent.core.anchor.ReAnchorer
+import app.margent.core.anchor.Replace
 import app.margent.core.model.AnchorStatus
+import app.margent.data.SaveResult
 import app.margent.core.model.Annotation
 import app.margent.core.model.AnnotationMatching
 import app.margent.core.model.AnnotationTarget
@@ -133,9 +140,20 @@ class ReaderViewModel(app: Application, private val documentId: Long) : AndroidV
                         buildMs = SystemClock.elapsedRealtime() - t0,
                     )
                 }
+                if (opened.changedOutside) reAnchorAfterExternalEdit(opened.text)
                 val previous = (_state.value as? ReaderState.Ready)?.doc
                 _onlineAllowed.value = loaded.entity.allowOnlineStt
+                currentSha = loaded.entity.contentSha256
                 _state.value = ReaderState.Ready(loaded)
+                pendingCursor?.let { at ->
+                    pendingCursor = null
+                    if (loaded.sentences.isNotEmpty()) {
+                        val idx = app.margent.core.cursor.sentenceAt(loaded.sentences, at)
+                        _selection.value = Selection(idx)
+                        hysteresis.reset(idx)
+                    }
+                    return@launch
+                }
                 // Re-segmenting (language switch) keeps the reader on the same text.
                 if (previous != null && _selection.value.sentence >= 0 && loaded.sentences.isNotEmpty()) {
                     val offset = previous.sentences.getOrNull(_selection.value.sentence)?.start ?: 0
@@ -497,6 +515,153 @@ class ReaderViewModel(app: Application, private val documentId: Long) : AndroidV
             idx to null
         }
     }
+
+    // ── External edits and edit mode (SPEC.md → Edit mode, External edits) ────
+
+    private val _message = MutableStateFlow<String?>(null)
+    /** A one-off message for the snackbar line (re-anchoring results, save errors). */
+    val message: StateFlow<String?> = _message.asStateFlow()
+
+    fun clearMessage() {
+        _message.value = null
+    }
+
+    /** Content hash at the last open or save: the conflict check compares the file on disk to it. */
+    private var currentSha: String = ""
+
+    /** The file changed outside the app: re-anchor every note against the new text. */
+    private suspend fun reAnchorAfterExternalEdit(text: String) {
+        val all = container.annotations.all(documentId)
+        if (all.isEmpty()) return
+        val results = withContext(Dispatchers.Default) {
+            all.map { if (it.status == AnchorStatus.ORPHANED) ReAnchorer.Result(it, ReAnchorer.How.ORPHANED) else ReAnchorer.reAnchor(it, text) }
+        }
+        container.annotations.saveAll(documentId, results.map { it.annotation })
+        val moved = results.count { it.how == ReAnchorer.How.EXACT || it.how == ReAnchorer.How.FUZZY }
+        val detached = results.count { it.how == ReAnchorer.How.ORPHANED && it.annotation.status == AnchorStatus.ORPHANED } -
+            all.count { it.status == AnchorStatus.ORPHANED }
+        if (moved > 0 || detached > 0) {
+            _message.value = "The file changed outside Margent: $moved note(s) re-anchored" +
+                if (detached > 0) ", $detached detached (see Notes)" else ""
+        }
+    }
+
+    enum class Mode { REVIEW, EDIT }
+
+    private val _mode = MutableStateFlow(Mode.REVIEW)
+    val mode: StateFlow<Mode> = _mode.asStateFlow()
+
+    /** The editor's text state; non-null in edit mode. */
+    var editState: TextFieldState? = null
+        private set
+    private var editBase = ""
+    private var editJob: Job? = null
+
+    /** Annotations transformed live while editing; persisted on Save. */
+    private val _editAnnotations = MutableStateFlow<List<Annotation>>(emptyList())
+    val editAnnotations: StateFlow<List<Annotation>> = _editAnnotations.asStateFlow()
+
+    private val _dirty = MutableStateFlow(false)
+    val dirty: StateFlow<Boolean> = _dirty.asStateFlow()
+
+    enum class SaveIssue { CONFLICT, NOT_WRITABLE }
+
+    private val _saveIssue = MutableStateFlow<SaveIssue?>(null)
+    val saveIssue: StateFlow<SaveIssue?> = _saveIssue.asStateFlow()
+
+    fun dismissSaveIssue() {
+        _saveIssue.value = null
+    }
+
+    /** Edit mode on the source, with the cursor at the selected unit. */
+    fun enterEdit() {
+        val doc = (_state.value as? ReaderState.Ready)?.doc ?: return
+        if (doc.tooLarge || _noteState.value.inNoteMode) return
+        val at = doc.sentences.getOrNull(_selection.value.sentence)?.start ?: 0
+        val state = TextFieldState(doc.source, TextRange(at))
+        editState = state
+        editBase = doc.source
+        cleanText = doc.source
+        _editAnnotations.value = annotations.value
+        _dirty.value = false
+        _mode.value = Mode.EDIT
+        editJob?.cancel()
+        editJob = viewModelScope.launch {
+            snapshotFlow { state.text.toString() }.collect { onEdited(it) }
+        }
+    }
+
+    /** The text as last written to disk; unsaved changes are anything different from it. */
+    private var cleanText = ""
+
+    private fun onEdited(text: String) {
+        val r = Replace.between(editBase, text) ?: return
+        _editAnnotations.value = EditTransformer.apply(_editAnnotations.value, r, text)
+        editBase = text
+        _dirty.value = text != cleanText
+    }
+
+    fun undo() = editState?.undoState?.undo()
+    fun redo() = editState?.undoState?.redo()
+
+    /** Writes the edited text back; on success the transformed annotations are saved too. */
+    fun save(overwrite: Boolean = false) {
+        val state = editState ?: return
+        val text = state.text.toString()
+        viewModelScope.launch {
+            when (val r = container.documents.save(documentId, text, currentSha, overwrite)) {
+                is SaveResult.Saved -> afterSave(r.sha256, text)
+                SaveResult.Conflict -> _saveIssue.value = SaveIssue.CONFLICT
+                SaveResult.NotWritable -> _saveIssue.value = SaveIssue.NOT_WRITABLE
+            }
+        }
+    }
+
+    fun saveAsCopy(target: android.net.Uri) {
+        val state = editState ?: return
+        val text = state.text.toString()
+        _saveIssue.value = null
+        viewModelScope.launch {
+            when (val r = container.documents.saveAsCopy(documentId, text, target)) {
+                is SaveResult.Saved -> afterSave(r.sha256, text)
+                else -> _message.value = "Could not write the copy."
+            }
+        }
+    }
+
+    private suspend fun afterSave(sha: String, text: String) {
+        currentSha = sha
+        _saveIssue.value = null
+        container.annotations.saveAll(documentId, _editAnnotations.value)
+        savedText = text
+        cleanText = text
+        _dirty.value = editState?.text?.toString() != text
+        _message.value = "Saved"
+    }
+
+    /** The text as last saved during this edit session; the reader re-segments from it. */
+    private var savedText: String? = null
+
+    /**
+     * Leaves edit mode. Saved changes are re-segmented in the background; unsaved ones are
+     * dropped (the caller asks first). The unit at the editor's cursor becomes the selection.
+     */
+    fun leaveEdit() {
+        val state = editState
+        val cursor = state?.selection?.start ?: 0
+        editJob?.cancel()
+        editState = null
+        _mode.value = Mode.REVIEW
+        _dirty.value = false
+        if (savedText != null) {
+            savedText = null
+            pendingCursor = cursor
+            load()
+        }
+    }
+
+    /** After re-segmenting, select the sentence at this source offset. */
+    private var pendingCursor: Int? = null
 
     // Last in the class: every property above is initialised before loading starts.
     init {

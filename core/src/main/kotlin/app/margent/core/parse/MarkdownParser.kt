@@ -480,6 +480,12 @@ object MarkdownParser {
 /** YAML front matter: `---` on the first line, closed by `---` or `...`. */
 class FrontMatter(val whole: Span, val openDelimiter: Span, val closeDelimiter: Span, val contentLines: List<Span>) {
     companion object {
+        /**
+         * Lines YAML front matter is made of: blank, comment, `key: value`, list item, or an
+         * indented continuation. Prose ("The rollout starts in March.") is none of these.
+         */
+        private val YAML_LINE = Regex("""\s*|\s*#.*|\s*-(\s.*)?|\s+\S.*|[^\s:#][^:]*:(\s.*)?""")
+
         fun find(src: String): FrontMatter? {
             val firstEnd = src.indexOf('\n').let { if (it < 0) return null else it }
             if (src.substring(0, firstEnd).trimEnd('\r') != "---") return null
@@ -492,6 +498,8 @@ class FrontMatter(val whole: Span, val openDelimiter: Span, val closeDelimiter: 
                     val close = Span(lineStart, lineStart + line.length)
                     return FrontMatter(Span(0, close.end), Span(0, 3), close, lines)
                 }
+                // A line that cannot be YAML means the opening --- was a thematic break.
+                if (!YAML_LINE.matches(line)) return null
                 if (line.isNotBlank()) lines += Span(lineStart, lineStart + line.trimEnd().length)
                 if (nl == src.length) break
                 lineStart = nl + 1

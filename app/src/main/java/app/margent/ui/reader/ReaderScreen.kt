@@ -126,7 +126,23 @@ fun ReaderScreen(
     val annotations by vm.annotations.collectAsStateWithLifecycle()
     val clips by vm.clips.collectAsStateWithLifecycle()
     val rendered by vm.rendered.collectAsStateWithLifecycle()
+    val mode by vm.mode.collectAsStateWithLifecycle()
+    val message by vm.message.collectAsStateWithLifecycle()
     var barVisible by remember { mutableStateOf(true) }
+    LaunchedEffect(message) {
+        if (message != null) {
+            kotlinx.coroutines.delay(3_500)
+            vm.clearMessage()
+        }
+    }
+    val readyDoc = (state as? ReaderState.Ready)?.doc
+    if (mode == ReaderViewModel.Mode.EDIT && readyDoc != null) {
+        Box(Modifier.fillMaxSize()) {
+            EditorPane(vm, readyDoc, settings)
+            MessageLine(message, Modifier.align(Alignment.BottomCenter))
+        }
+        return
+    }
     var showInfo by remember { mutableStateOf(false) }
     var showNotes by remember { mutableStateOf(false) }
     var sheetTop by remember { mutableFloatStateOf(0f) }
@@ -177,6 +193,7 @@ fun ReaderScreen(
             onLanguage = vm::setLanguage,
             rendered = if (ready?.document != null && ready.isMarkdown) rendered else null,
             onRendered = vm::setRendered,
+            onEdit = if (ready != null && !ready.tooLarge) vm::enterEdit else null,
             onNotes = { showNotes = true },
             onSettings = onOpenSettings,
             onInfo = { showInfo = true },
@@ -228,6 +245,20 @@ fun ReaderScreen(
             )
         }
         if (showInfo && ready != null) InfoDialog(ready, annotations.size) { showInfo = false }
+        if (note == null && undo == null) MessageLine(message, Modifier.align(Alignment.BottomCenter))
+    }
+}
+
+/** A short-lived message at the bottom (re-anchoring results, Saved). */
+@Composable
+private fun MessageLine(message: String?, modifier: Modifier) {
+    if (message == null) return
+    Surface(
+        color = MaterialTheme.colorScheme.inverseSurface,
+        shape = MaterialTheme.shapes.small,
+        modifier = modifier.navigationBarsPadding().padding(16.dp).fillMaxWidth(),
+    ) {
+        Text(message, Modifier.padding(16.dp), color = MaterialTheme.colorScheme.inverseOnSurface)
     }
 }
 
@@ -242,6 +273,8 @@ private fun TopBar(
     /** Rendered (true) / Raw (false) switch; null when only the raw view exists. */
     rendered: Boolean?,
     onRendered: (Boolean) -> Unit,
+    /** Review → Edit; null when editing is not possible (over 1 MB). */
+    onEdit: (() -> Unit)?,
     onNotes: () -> Unit,
     onSettings: () -> Unit,
     onInfo: () -> Unit,
@@ -267,6 +300,7 @@ private fun TopBar(
                 overflow = TextOverflow.Ellipsis,
                 style = MaterialTheme.typography.titleMedium,
             )
+            if (onEdit != null) TextButton(onClick = onEdit) { Text("Edit") }
             if (rendered != null) {
                 TextButton(onClick = { onRendered(!rendered) }) { Text(if (rendered) "Rendered" else "Raw") }
             }
