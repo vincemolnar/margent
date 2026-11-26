@@ -199,7 +199,7 @@ Primary path: the app captures the microphone itself and pipes the same audio to
 1. Long press → request `RECORD_AUDIO` on first use → start `AudioRecord` (source `VOICE_RECOGNITION`, 16 kHz, mono, PCM 16-bit).
 2. A capture coroutine tees each buffer to (a) a `MediaCodec` AAC encoder → `MediaMuxer` `.m4a` at 32 kbps, and (b) the write end of `ParcelFileDescriptor.createPipe()`.
 3. Start the recognizer with `EXTRA_AUDIO_SOURCE` = the pipe's read end, plus `EXTRA_AUDIO_SOURCE_CHANNEL_COUNT`, `_ENCODING`, `_SAMPLING_RATE`, `EXTRA_LANGUAGE` (`en-US` or `hu-HU`), `EXTRA_PARTIAL_RESULTS = true`, `EXTRA_LANGUAGE_MODEL = FREE_FORM`.
-4. Request `EXTRA_SEGMENTED_SESSION = EXTRA_AUDIO_SOURCE` so the recognizer does not end on silence while the finger is held; consume `onSegmentResults`, finish on `onEndOfSegmentedSession`. If the recognizer does not support segmented sessions, restart a new session on `onResults` while still held, appending text; the audio file stays continuous.
+4. Request `EXTRA_SEGMENTED_SESSION = EXTRA_AUDIO_SOURCE` so the recognizer does not end on silence while the finger is held; consume `onSegmentResults`, finish on `onEndOfSegmentedSession`. If the recognizer does not support segmented sessions, restart a new session on `onResults` while still held, appending text; the audio file stays continuous. Restart after a short delay, or by calling `startListening` again on the same recognizer: in M0, destroying the recognizer and creating a new one at once failed with `ERROR_SERVER_DISCONNECTED` about 20 ms later.
 5. Release → close the pipe's write end, `stopListening()`, wait up to 2 s for final results, finalise the `.m4a`, attach clip + transcript to the draft.
 
 **Recognizer selection** (all `SpeechRecognizer` calls on the main thread; always `destroy()`):
@@ -207,6 +207,7 @@ Primary path: the app captures the microphone itself and pipes the same audio to
 - If `isOnDeviceRecognitionAvailable()` and `checkRecognitionSupport()` lists the language in installed on-device languages → `createOnDeviceSpeechRecognizer()`.
 - If listed as supported but not installed → offer a one-time `triggerModelDownload()`.
 - Otherwise → `createSpeechRecognizer()` (usually Google, online), only if online recognition is allowed for this document (see Per-document online switch). Otherwise the transcript is deferred.
+- `checkRecognitionSupport()` is not always answered: Google's speech service returns `ERROR_CANNOT_CHECK_SUPPORT` (M0). An unanswered query is not a "no". Start the session and treat `ERROR_LANGUAGE_NOT_SUPPORTED`, `ERROR_LANGUAGE_UNAVAILABLE` or `ERROR_NETWORK` before the first result as "unusable now": the clip keeps recording and the transcript is deferred (L3).
 
 **Degradation ladder:**
 
@@ -224,7 +225,18 @@ The app stores the detected level per language and shows it in Settings → Voic
 
 **Deferred transcription.** A clip recorded without a transcript (offline, no on-device pack, online disallowed, recognizer error) is saved with `transcriptStatus = PENDING`. A `WorkManager` job retries whenever a usable recognizer exists: it decodes the `.m4a` to 16 kHz PCM and feeds it through `EXTRA_AUDIO_SOURCE` exactly like live capture. The online path runs only if the document allows it and the device is connected. The result fills the clip's transcript and is appended to the note text, marked "(transcribed later)", for you to edit. Pending clips show a clock badge; the Notes list can filter for them.
 
-**Samsung specifics (Galaxy S23 Ultra).** The system default recognizer can be Samsung's or Google's. The app lists installed recognition services (`queryIntentServices` with `RecognitionService.SERVICE_INTERFACE`; declare that action in the manifest's `<queries>` for package visibility). You pick one in Settings → Voice, and the app binds it with `createSpeechRecognizer(context, componentName)`. Voice check runs the support queries against each installed service.
+**Samsung specifics (Galaxy S23 Ultra).** The system default recognizer can be Samsung's or Google's. The app lists installed recognition services (`queryIntentServices` with `RecognitionService.SERVICE_INTERFACE`; declare that action in the manifest's `<queries>` for package visibility). You pick one in Settings → Voice, and the app binds it with `createSpeechRecognizer(context, componentName)`. Voice check runs the support queries against each installed service. On the test phone (M0) there is no Samsung recognizer. Three services are installed: Google's speech service (`com.google.android.tts`, the system default), Android System Intelligence (`com.google.android.as`, which backs the on-device recognizer), and Claude's (`com.anthropic.claude`). Claude's service refuses other apps (`ERROR_CLIENT`, `ERROR_INSUFFICIENT_PERMISSIONS`), so Settings → Voice shows it as unavailable.
+
+**M0 results** (Galaxy S23 Ultra, Android 16, 26 Nov 2026):
+
+- **Online, the system default (Google) is at L1 for both `hu-HU` and `en-US`.**
+  - It reads the injected pipe 140–175 ms after `onReadyForSpeech`.
+  - Segmented sessions work: pauses split segments without ending the session, and `onEndOfSegmentedSession` arrives 130–185 ms after release.
+  - The first partial arrives 240–500 ms after speech begins, and later partials come every 100–200 ms (median).
+  - The clip length matches the hold.
+- **There is no on-device Hungarian.** The on-device recognizer and Android System Intelligence list 31 downloadable languages, and Hungarian is not one of them. `en-US` is downloadable but not installed. Google's service cannot be queried; with `EXTRA_PREFER_OFFLINE` it answers `hu-HU` with `ERROR_LANGUAGE_NOT_SUPPORTED` but `en-US` with `ERROR_LANGUAGE_UNAVAILABLE`.
+- **Offline (airplane mode), every recognizer fails.** Google still reads the pipe, then reports `ERROR_NETWORK`. Offline Hungarian is therefore L3 on this phone, and deferred transcription is the offline path.
+- **Gate:** Hungarian reached L1, so `:whisper` is skipped until later.
 
 **whisper.cpp module (only if M0 shows L3 for Hungarian):** a dynamic feature or separate build flavour; models downloaded on demand to app storage: a Hungarian fine-tuned small model for `hu`, `base.en` or `small.en` for English. Transcription runs in a foreground service after release; text replaces the clip's placeholder transcript when done.
 
@@ -367,8 +379,11 @@ Margent registers as a Markdown handler, and shares a review back as annotated M
 - Start screen: "New from clipboard", for when Claude puts the text in the chat rather than in a file.
 - Shared URIs are temporary grants. On receive, copy the content into app storage and identify the document by hash. Save-back to the original is offered only if `takePersistableUriPermission` succeeds; otherwise edits go to the local copy and "Save as".
 - Android picks handlers by MIME type, not extension. If the sending app labels a file `application/octet-stream`, Margent still shows under "Open with" but may not be eligible as the default.
+- **Measured in M0:** the Claude app hands a file over as `ACTION_SEND` (not `ACTION_VIEW`), with type `text/markdown`, a `content://com.anthropic.claude.provider/…` URI in `EXTRA_STREAM`, and a readable display name (`snippet.md`). `takePersistableUriPermission` throws `SecurityException`, so the copy-on-receive rule above applies.
 
 **Sharing back: overflow → Share review.**
+
+Claude's share target ("Ask Claude") accepts `text/markdown`, `text/plain`, `application/zip`, and `EXTRA_TEXT` alone. It does not accept `application/octet-stream` and has no `ACTION_VIEW` handler (M0). It accepts files only in ordinary chats, not in Claude Code sessions; for those, use "Copy review" and paste.
 
 | Format | MIME | Contents | Best for |
 | --- | --- | --- | --- |
@@ -436,7 +451,7 @@ All logic that can be pure is pure Kotlin in a JVM module with no Android depend
 
 Build in this order; each milestone ends with a usable app on your phone, and M0 decides how much of the voice ladder to build.
 
-1. **M0 — Voice spike (throwaway app).** One screen: hold a button, dictate. Report for `en-US` and `hu-HU`: on-device support (installed / downloadable / none), whether injected audio via `EXTRA_AUDIO_SOURCE` is consumed, whether segmented sessions work, partial-result latency. On the S23 Ultra, run it against every installed recognition service (Samsung's and Google's), online and in airplane mode. Also check which share types the Claude app accepts (\`.md\`, \`.zip\`, plain text) and what MIME type it uses when it hands a file to "Open with". *Gate:* if Hungarian lands at L1 or L2, skip `:whisper` until later.
+1. **M0 — Voice spike (throwaway app).** One screen: hold a button, dictate. Report for `en-US` and `hu-HU`: on-device support (installed / downloadable / none), whether injected audio via `EXTRA_AUDIO_SOURCE` is consumed, whether segmented sessions work, partial-result latency. On the S23 Ultra, run it against every installed recognition service (Samsung's and Google's), online and in airplane mode. Also check which share types the Claude app accepts (\`.md\`, \`.zip\`, plain text) and what MIME type it uses when it hands a file to "Open with". *Gate:* if Hungarian lands at L1 or L2, skip `:whisper` until later. *Done 26 Nov 2026:* Hungarian is L1 online and L3 offline, so `:whisper` is skipped (see Speech recognition → M0 results).
 2. **M1 — Reader core.** Open `.md`/`.txt` via SAF and intents, Raw review only, segmentation, reading cursor, sentence and word modes, highlight styling, settings for focus line and step size.
 3. **M2 — Keyboard notes.** Note sheet, Room persistence, annotated highlights, Notes list.
 4. **M3 — Voice notes.** Capture pipeline, recognizer selection, degradation ladder, clip playback, Voice check screen.
