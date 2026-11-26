@@ -56,6 +56,7 @@ class LoadedDocument(
 ) {
     val tooLarge: Boolean get() = document == null
     val title: String get() = entity.displayName
+    val isMarkdown: Boolean get() = !entity.displayName.lowercase().endsWith(".txt")
 }
 
 sealed interface ReaderState {
@@ -88,6 +89,14 @@ class ReaderViewModel(app: Application, private val documentId: Long) : AndroidV
     private val container = app.app
     private val _state = MutableStateFlow<ReaderState>(ReaderState.Loading)
     val state: StateFlow<ReaderState> = _state.asStateFlow()
+
+    /** Rendered review (true) or Raw review (false); Markdown opens rendered. */
+    private val _rendered = MutableStateFlow(true)
+    val rendered: StateFlow<Boolean> = _rendered.asStateFlow()
+
+    fun setRendered(on: Boolean) {
+        _rendered.value = on
+    }
 
     private val _selection = MutableStateFlow(Selection())
     val selection: StateFlow<Selection> = _selection.asStateFlow()
