@@ -138,7 +138,10 @@ class DocumentRepository(private val context: Context, private val dao: Document
             MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
 
         /** UTF-8, dropping a byte-order mark. */
-        fun decode(bytes: ByteArray): String = String(bytes, Charsets.UTF_8).removePrefix("﻿")
+        fun decode(bytes: ByteArray): String = String(bytes, Charsets.UTF_8).removePrefix(BOM)
+
+        /** U+FEFF written as a char code, so no literal BOM sits in the source. */
+        private val BOM = 0xFEFF.toChar().toString()
 
         /** SPEC.md: named after its first heading, or "Shared text <date>.md". */
         fun nameFor(text: String): String {
