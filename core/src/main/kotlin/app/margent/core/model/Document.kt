@@ -11,6 +11,14 @@ enum class BlockKind {
     IMAGE,
     HTML,
     FRONT_MATTER,
+
+    /** A thematic break: drawn as a divider in the rendered view, no units. */
+    RULE,
+}
+
+/** Inline styling of rendered text, for the rendered view (SPEC.md → Rendered review). */
+data class StyleSpan(val rendered: Span, val kind: Kind, val url: String? = null) {
+    enum class Kind { EMPHASIS, STRONG, STRIKE, CODE, LINK, HTML }
 }
 
 /** An inline element that segmentation must not split. */
@@ -33,6 +41,7 @@ class InlineText(
     val atoms: List<Atom>,
     /** Rendered offsets of hard line breaks (each rendered as '\n'). */
     val hardBreaks: List<Int>,
+    val styles: List<StyleSpan> = emptyList(),
 )
 
 /**
@@ -46,9 +55,25 @@ class Block(
     val inline: InlineText? = null,
     val lines: List<Span> = emptyList(),
     val rows: List<TableRow> = emptyList(),
+    val context: BlockContext = BlockContext(),
+    /** Source span of a code or HTML block's content: fences and their info string excluded. */
+    val content: Span? = null,
 )
 
-class TableRow(val source: Span, val cells: List<Span>)
+/** Where a block sits: heading level, list nesting, quote nesting (rendered view decoration). */
+data class BlockContext(
+    val headingLevel: Int = 0,
+    /** Bullet or number of the list item this block opens ("•", "3."); null otherwise. */
+    val listMarker: String? = null,
+    val listDepth: Int = 0,
+    val quoteDepth: Int = 0,
+    /** Task-list checkbox of the item this block opens: true = checked; null = none. */
+    val task: Boolean? = null,
+    /** Alt text of a block image. */
+    val alt: String? = null,
+)
+
+class TableRow(val source: Span, val cells: List<Span>, val inlines: List<InlineText> = emptyList())
 
 /** A word unit: source span, UTF-16 offsets. */
 data class Word(val start: Int, val end: Int) {

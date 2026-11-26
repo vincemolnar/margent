@@ -41,6 +41,7 @@ class DocumentBuilder(
             BlockKind.HTML -> out += lineUnit(src, block, index, Sentence.Kind.HTML)
             BlockKind.FRONT_MATTER -> out += lineUnit(src, block, index, Sentence.Kind.FRONT_MATTER).copy(rawOnly = true)
             BlockKind.IMAGE -> out += Sentence(block.source.start, block.source.end, emptyList(), Sentence.Kind.IMAGE, index)
+            BlockKind.RULE -> Unit
             BlockKind.TABLE -> {
                 val rows = block.rows
                 if (rows.isEmpty()) return
