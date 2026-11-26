@@ -118,7 +118,7 @@ fun cursorAt(focusY: Float, layout: DocLayout): Int {
 // gaps between blocks map to the nearest preceding unit; images/tables map to their unit
 ```
 
-This gives every sentence a slice of scroll proportional to its length on that line, so short sentences sharing a line are each selected in turn. Apply 4 dp hysteresis before switching. Programmatic scrolls (word mode crossing sentences, bring-into-view) set a flag that suppresses cursor updates until the animation ends.
+This gives every sentence a slice of scroll proportional to its length on that line, so short sentences sharing a line are each selected in turn. Apply 4 dp hysteresis before switching. When scrolling comes to rest, the selection settles on the cursor's sentence at once: a fling passes sentences faster than 4 dp each and can stop abruptly at the end of the document, so hysteresis applies only while moving. Programmatic scrolls (word mode crossing sentences, bring-into-view) set a flag that suppresses cursor updates until the animation ends.
 
 **Word mode.**
 
@@ -163,6 +163,7 @@ Note mode freezes the selection and turns scrolling into plain viewing; Save or 
 
 - On open, scroll so the target unit's bottom sits 16 dp above the sheet; if the unit is taller than the remaining space, align its top to the top of the viewport.
 - While open, vertical scroll moves the view only. The highlight stays on the frozen target.
+- On Save or Cancel, the scroll position from before the note opened is restored, so reading resumes with the same unit on the focus line (the sheet, the keyboard and manual scrolling may have moved the view).
 - Existing note on the exact same span: its text and clips load for editing. Voice appends, separated by a space (or a newline if the existing text ends with sentence punctuation).
 - Inside the sheet: tap the text field → keyboard; long-press the text field → voice append while held, cursor moved to the end.
 - Save with empty text and no clips deletes the note. Cancel discards changes; Back = Cancel, with a 5-second Undo snackbar if text was typed or dictated.
