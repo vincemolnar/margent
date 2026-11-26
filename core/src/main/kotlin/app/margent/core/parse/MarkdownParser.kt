@@ -9,6 +9,7 @@ import app.margent.core.model.Span
 import app.margent.core.model.TableRow
 import org.intellij.markdown.ast.ASTNode
 import org.intellij.markdown.flavours.gfm.GFMFlavourDescriptor
+import org.intellij.markdown.parser.CancellationToken
 import org.intellij.markdown.parser.MarkdownParser as JbParser
 
 /** Blocks with source offsets, plus the markup spans of the whole source. */
@@ -22,12 +23,12 @@ const val IMAGE_PLACEHOLDER = "￼"
  * YAML front matter, which the library does not know, is detected first and masked out.
  */
 object MarkdownParser {
-    private val parser = JbParser(GFMFlavourDescriptor())
+    private val parser = JbParser(GFMFlavourDescriptor(), assertionsEnabled = false, cancellationToken = CancellationToken.NonCancellable)
 
     fun parse(source: String): ParsedSource {
         val fm = FrontMatter.find(source)
         val masked = if (fm == null) source else FrontMatter.mask(source, fm.whole)
-        val tree = parser.buildMarkdownTreeFromString(masked)
+        val tree = parser.buildMarkdownTreeFromString(masked as CharSequence)
         val walker = Walker(source)
         if (fm != null) walker.frontMatter(fm)
         walker.container(tree)

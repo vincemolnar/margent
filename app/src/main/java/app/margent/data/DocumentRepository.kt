@@ -1,0 +1,154 @@
+package app.margent.data
+
+import android.content.ContentResolver
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.provider.OpenableColumns
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.withContext
+import java.io.File
+import java.security.MessageDigest
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+/** The text of an opened document plus its row. */
+class OpenedDocument(val entity: DocumentEntity, val text: String) {
+    val isMarkdown: Boolean get() = !entity.displayName.lowercase().endsWith(".txt")
+}
+
+class OpenFailure(message: String) : Exception(message)
+
+/**
+ * Opening documents (SPEC.md → Document sources, Receiving files). Everything goes through
+ * the Storage Access Framework. Content that arrives with a temporary grant is copied into
+ * app storage and identified by hash; save-back to the original is possible only if a
+ * persistable permission was taken.
+ */
+class DocumentRepository(private val context: Context, private val dao: DocumentDao) {
+    private val resolver: ContentResolver get() = context.contentResolver
+    private val docsDir = File(context.filesDir, "docs").apply { mkdirs() }
+
+    fun recent(): Flow<List<DocumentEntity>> = dao.recent()
+
+    suspend fun forget(id: Long) = withContext(Dispatchers.IO) {
+        dao.byId(id)?.localPath?.let { File(it).delete() }
+        dao.delete(id)
+    }
+
+    /** A document picked with ACTION_OPEN_DOCUMENT: persistable read/write permission is expected. */
+    suspend fun openPicked(uri: Uri): Long = withContext(Dispatchers.IO) {
+        val readWrite = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+        val canWrite = runCatching { resolver.takePersistableUriPermission(uri, readWrite) }.isSuccess
+        if (!canWrite) runCatching { resolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+        record(uri, persistable = true, canWrite = canWrite)
+    }
+
+    /**
+     * A document handed over by another app (ACTION_VIEW or ACTION_SEND). The grant is
+     * temporary, so the content is always copied; if a persistable permission can still be
+     * taken, the row keeps the original URI for save-back.
+     */
+    suspend fun openReceived(uri: Uri): Long = withContext(Dispatchers.IO) {
+        val name = displayName(uri)
+        val type = runCatching { resolver.getType(uri) }.getOrNull()
+        if (!acceptable(name, type)) throw OpenFailure("Not a Markdown or text file: $name ($type)")
+        val persisted = runCatching {
+            resolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }.isSuccess
+        if (persisted) {
+            record(uri, persistable = true, canWrite = false)
+        } else {
+            val bytes = read(uri)
+            importBytes(bytes, name)
+        }
+    }
+
+    /** Shared text without a file (EXTRA_TEXT), or "New from clipboard". */
+    suspend fun openText(text: String, suggestedName: String? = null): Long = withContext(Dispatchers.IO) {
+        val name = suggestedName ?: nameFor(text)
+        importBytes(text.toByteArray(Charsets.UTF_8), name)
+    }
+
+    suspend fun load(id: Long): OpenedDocument = withContext(Dispatchers.IO) {
+        val e = dao.byId(id) ?: throw OpenFailure("Document $id no longer exists")
+        val bytes = e.localPath?.let { File(it).readBytes() } ?: read(Uri.parse(e.uri))
+        val sha = sha256(bytes)
+        val updated = e.copy(lastOpenedAt = System.currentTimeMillis(), contentSha256 = sha)
+        dao.update(updated)
+        OpenedDocument(updated, decode(bytes))
+    }
+
+    suspend fun setLanguage(id: Long, language: String?) = withContext(Dispatchers.IO) {
+        dao.byId(id)?.let { dao.update(it.copy(languageOverride = language)) }
+    }
+
+    private suspend fun record(uri: Uri, persistable: Boolean, canWrite: Boolean): Long {
+        val bytes = read(uri)
+        val sha = sha256(bytes)
+        val name = displayName(uri)
+        val existing = dao.byUri(uri.toString())
+        val now = System.currentTimeMillis()
+        return if (existing != null) {
+            dao.update(existing.copy(displayName = name, contentSha256 = sha, lastOpenedAt = now, canWrite = canWrite || existing.canWrite))
+            existing.id
+        } else {
+            check(persistable)
+            dao.insert(DocumentEntity(uri = uri.toString(), displayName = name, contentSha256 = sha, lastOpenedAt = now, canWrite = canWrite))
+        }
+    }
+
+    /** Stores a local copy, identified by hash: the same content opened twice is one document. */
+    private suspend fun importBytes(bytes: ByteArray, name: String): Long {
+        val sha = sha256(bytes)
+        val now = System.currentTimeMillis()
+        dao.bySha(sha)?.takeIf { it.localPath != null }?.let {
+            dao.update(it.copy(lastOpenedAt = now))
+            return it.id
+        }
+        val file = File(docsDir, "$sha-${safeName(name)}")
+        file.writeBytes(bytes)
+        return dao.insert(
+            DocumentEntity(uri = "local:$sha", displayName = name, contentSha256 = sha, lastOpenedAt = now, localPath = file.absolutePath),
+        )
+    }
+
+    private fun read(uri: Uri): ByteArray =
+        resolver.openInputStream(uri)?.use { it.readBytes() } ?: throw OpenFailure("Cannot read $uri")
+
+    fun displayName(uri: Uri): String =
+        runCatching {
+            resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+                if (c.moveToFirst()) c.getString(0) else null
+            }
+        }.getOrNull() ?: uri.lastPathSegment?.substringAfterLast('/') ?: "document.md"
+
+    companion object {
+        private val EXTENSIONS = listOf(".md", ".markdown", ".txt")
+
+        /** SPEC.md: octet-stream only when the display name has a text extension. */
+        fun acceptable(name: String, type: String?): Boolean = when (type) {
+            "text/markdown", "text/x-markdown", "text/plain" -> true
+            else -> EXTENSIONS.any { name.lowercase().endsWith(it) }
+        }
+
+        fun sha256(bytes: ByteArray): String =
+            MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
+
+        /** UTF-8, dropping a byte-order mark. */
+        fun decode(bytes: ByteArray): String = String(bytes, Charsets.UTF_8).removePrefix("﻿")
+
+        /** SPEC.md: named after its first heading, or "Shared text <date>.md". */
+        fun nameFor(text: String): String {
+            val heading = text.lineSequence().map { it.trim() }.firstOrNull { it.startsWith("#") }
+                ?.trimStart('#')?.trim()?.take(60)
+            val base = heading?.takeIf { it.isNotEmpty() }
+                ?: "Shared text ${SimpleDateFormat("yyyy-MM-dd HHmm", Locale.ROOT).format(Date())}"
+            return "${safeName(base)}.md"
+        }
+
+        fun safeName(name: String): String = name.replace(Regex("""[\\/:*?"<>|\n\r\t]"""), "_").take(80)
+    }
+}

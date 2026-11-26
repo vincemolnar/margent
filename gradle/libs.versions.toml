@@ -8,6 +8,8 @@ coreKtx = "1.19.1"
 lifecycle = "2.11.1"
 coroutines = "1.11.0"
 markdown = "0.7.18"
+room = "2.8.5"
+ksp = "2.3.14"
 icu4j = "79.1"
 
 [libraries]
@@ -21,9 +23,13 @@ compose-material3 = { module = "androidx.compose.material3:material3" }
 kotlinx-coroutines-android = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-android", version.ref = "coroutines" }
 jetbrains-markdown = { module = "org.jetbrains:markdown", version.ref = "markdown" }
 icu4j = { module = "com.ibm.icu:icu4j", version.ref = "icu4j" }
+room-runtime = { module = "androidx.room:room-runtime", version.ref = "room" }
+room-ktx = { module = "androidx.room:room-ktx", version.ref = "room" }
+room-compiler = { module = "androidx.room:room-compiler", version.ref = "room" }
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }
 # AGP 9 has built-in Kotlin; declaring these at 2.4.x aligns the Kotlin Gradle Plugin to that version.
 kotlin-jvm = { id = "org.jetbrains.kotlin.jvm", version.ref = "kotlin" }
 kotlin-compose = { id = "org.jetbrains.kotlin.plugin.compose", version.ref = "kotlin" }
+ksp = { id = "com.google.devtools.ksp", version.ref = "ksp" }

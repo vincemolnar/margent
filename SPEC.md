@@ -264,7 +264,7 @@ Each annotation stores both a position and a quote with context, so it survives 
 
 | Table | Columns |
 | --- | --- |
-| `document` | `id` PK, `uri` unique, `displayName`, `contentSha256`, `lastOpenedAt`, `languageOverride`, allowOnlineStt |
+| `document` | `id` PK, `uri` unique, `displayName`, `contentSha256`, `lastOpenedAt`, `languageOverride`, allowOnlineStt, `localPath` (app-storage copy of content received with a temporary grant; `uri` is then `local:<sha256>`), `canWrite` (a persistable write permission was taken) |
 | `annotation` | `id` (UUID) PK, `documentId` FK, `unitKind`, `start`, `end`, `exact`, `prefix`, `suffix`, `text`, `language`, `status` (ANCHORED / ORPHANED), `createdAt`, `modifiedAt` |
 | `clip` | `id` (UUID) PK, `annotationId` FK, `fileName`, `durationMs`, `transcript`, `language`, `recognizerLevel`, transcriptStatus (DONE / PENDING / FAILED), `createdAt`, `position` |
 
