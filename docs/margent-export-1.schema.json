@@ -1,0 +1,88 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/vincemolnar/margent/docs/margent-export-1.schema.json",
+  "title": "Margent export (margent-export/1): annotations.json",
+  "description": "A subset of the W3C Web Annotation Data Model. Offsets count Unicode code points into the document snapshot. Fields outside the W3C vocabulary (status, unit, transcript, transcriptStatus, document, generator.format) are Margent extensions.",
+  "type": "object",
+  "required": ["@context", "type", "generator", "generated", "document", "items"],
+  "properties": {
+    "@context": { "const": "http://www.w3.org/ns/anno.jsonld" },
+    "type": { "const": "AnnotationCollection" },
+    "generator": {
+      "type": "object",
+      "required": ["name", "version", "format"],
+      "properties": {
+        "name": { "const": "Margent" },
+        "version": { "type": "string" },
+        "format": { "type": "string", "pattern": "^margent-export/[0-9]+$" }
+      }
+    },
+    "generated": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:.]+([+-][0-9]{2}:[0-9]{2}|Z)$" },
+    "document": {
+      "type": "object",
+      "required": ["file", "originalName", "format", "sha256", "lengthCodePoints", "language"],
+      "properties": {
+        "file": { "type": "string", "pattern": "^document\\.[a-z0-9]+$" },
+        "originalName": { "type": "string" },
+        "format": { "enum": ["text/markdown", "text/plain"] },
+        "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+        "lengthCodePoints": { "type": "integer", "minimum": 0 },
+        "language": { "enum": ["en", "hu"] }
+      }
+    },
+    "items": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "type", "created", "modified", "status", "target", "body"],
+        "properties": {
+          "id": { "type": "string", "pattern": "^urn:uuid:[0-9a-fA-F-]{36}$" },
+          "type": { "const": "Annotation" },
+          "created": { "type": "string" },
+          "modified": { "type": "string" },
+          "status": { "enum": ["anchored", "orphaned"] },
+          "target": {
+            "type": "object",
+            "required": ["source", "unit", "selector"],
+            "properties": {
+              "source": { "type": "string" },
+              "unit": { "enum": ["sentence", "word"] },
+              "selector": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": ["type"],
+                  "properties": {
+                    "type": { "enum": ["TextPositionSelector", "TextQuoteSelector"] },
+                    "start": { "type": "integer", "minimum": 0 },
+                    "end": { "type": "integer", "minimum": 0 },
+                    "exact": { "type": "string" },
+                    "prefix": { "type": "string" },
+                    "suffix": { "type": "string" }
+                  }
+                }
+              }
+            }
+          },
+          "body": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": ["type"],
+              "properties": {
+                "type": { "enum": ["TextualBody", "Sound"] },
+                "value": { "type": "string" },
+                "language": { "enum": ["en", "hu"] },
+                "format": { "enum": ["text/plain", "audio/mp4"] },
+                "id": { "type": "string", "pattern": "^audio/[^/]+/[^/]+\\.m4a$" },
+                "duration": { "type": "number", "minimum": 0 },
+                "transcript": { "type": "string" },
+                "transcriptStatus": { "enum": ["done", "pending", "failed"] }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

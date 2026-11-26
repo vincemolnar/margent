@@ -3,6 +3,7 @@ import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 // Pure Kotlin/JVM: no android.* or androidx.* (CLAUDE.md → Working rules).
 plugins {
     alias(libs.plugins.kotlin.jvm)
+    alias(libs.plugins.kotlin.serialization)
 }
 
 java {
@@ -19,6 +20,7 @@ kotlin {
 dependencies {
     implementation(libs.jetbrains.markdown)
     implementation(libs.diff.match.patch)
+    implementation(libs.kotlinx.serialization.json)
 
     testImplementation(kotlin("test"))
     // JVM stand-in for android.icu in tests (SPEC.md → Architecture).
