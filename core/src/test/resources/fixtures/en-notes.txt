@@ -1,0 +1,6 @@
+Plain text notes. They have no markup at all.
+A second line wraps the paragraph.
+
+Visit https://example.org/path.html for details. Version 3.14 is current.
+
+Last paragraph without a full stop

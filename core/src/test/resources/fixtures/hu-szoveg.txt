@@ -1,0 +1,3 @@
+Ez egy egyszerű szöveges fájl. Nincs benne jelölés.
+
+A 2. bekezdés itt kezdődik, pl. ezzel a mondattal. Vége.

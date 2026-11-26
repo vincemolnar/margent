@@ -17,7 +17,11 @@ kotlin {
 }
 
 dependencies {
+    implementation(libs.jetbrains.markdown)
+
     testImplementation(kotlin("test"))
+    // JVM stand-in for android.icu in tests (SPEC.md → Architecture).
+    testImplementation(libs.icu4j)
 }
 
 tasks.test {

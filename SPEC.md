@@ -91,7 +91,8 @@ Plain `.txt`: paragraphs split on blank lines, then ICU sentences and words.
 **Sentence post-pass (required, ICU alone gets these wrong):**
 
 - Hungarian ordinals: a digit run followed by `.` is not a sentence end when the next word starts lowercase or is a month name: `2026. november 26.`, `a 3. fejezetben`.
-- Abbreviation lists, case-insensitive, extensible in settings. English: e.g., i.e., etc., vs., cf., Fig., Eq., Sec., Dr., Mr., Ms., No. Hungarian: pl., stb., ill., kb., ún., ld., vö., dr., Kft., Zrt., Bt., u., sz., ford., szerk.
+- Abbreviation lists, case-insensitive, extensible in settings. English: e.g., i.e., etc., vs., cf., Fig., Eq., Sec., Dr., Mr., Ms., No. Hungarian: pl., stb., ill., kb., ún., ld., vö., dr., Kft., Zrt., Bt., u., sz., ford., szerk. Exception: "etc." and "stb." often end a sentence, so after them a break is kept when the next word starts with a capital ("…körte stb. A Kft. is." is two sentences). "No." counts as an abbreviation only before a number ("No. 5"); otherwise it is the answer "No." and ends a sentence.
+- Word units map tightly to source: a word never includes surrounding markup (`**`, backticks, link syntax), while a sentence does. Backslash escapes belong to the escaped character. A number and its suffix joined by `%-` or `°-` ("30%-kal") is one word, like hyphenated compounds.
 - No break inside inline code, links, inline math, URLs, decimals or version strings (`v2.0`, `3.14`).
 - A Markdown hard line break does not end a sentence; a blank line or block boundary always does.
 - Sentence segmentation locale: per document, from a language guess (share of `őű` and other Hungarian-specific letters over a threshold), overridable in the top bar.
