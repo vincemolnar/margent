@@ -24,3 +24,6 @@ rootProject.name = "margent"
 
 include(":core")
 include(":app")
+
+// M0: throwaway voice and share spike (SPEC.md → Milestones → M0). Delete once M3 lands.
+include(":voicespike")
