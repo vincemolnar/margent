@@ -12,6 +12,7 @@ room = "2.8.5"
 ksp = "2.3.14"
 work = "2.12.0"
 icu4j = "79.1"
+diffMatchPatch = "1.2"
 
 [libraries]
 androidx-core-ktx = { module = "androidx.core:core-ktx", version.ref = "coreKtx" }
@@ -24,6 +25,7 @@ compose-material3 = { module = "androidx.compose.material3:material3" }
 kotlinx-coroutines-android = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-android", version.ref = "coroutines" }
 jetbrains-markdown = { module = "org.jetbrains:markdown", version.ref = "markdown" }
 icu4j = { module = "com.ibm.icu:icu4j", version.ref = "icu4j" }
+diff-match-patch = { module = "org.bitbucket.cowwoc:diff-match-patch", version.ref = "diffMatchPatch" }
 room-runtime = { module = "androidx.room:room-runtime", version.ref = "room" }
 room-ktx = { module = "androidx.room:room-ktx", version.ref = "room" }
 room-compiler = { module = "androidx.room:room-compiler", version.ref = "room" }
