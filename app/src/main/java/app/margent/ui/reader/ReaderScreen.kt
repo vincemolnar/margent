@@ -245,11 +245,19 @@ private fun RawReader(vm: ReaderViewModel, doc: LoadedDocument, settings: Reader
                                 when (axis) {
                                     DragAxis.HORIZONTAL -> {
                                         change.consume()
-                                        // Entering word mode is the first step.
-                                        val forward = if (s.leftIsForward) total.x < 0 else total.x > 0
-                                        val crossed = vm.stepWords(if (forward) 1 else -1)
-                                        if (s.wordHaptics) haptics.performHapticFeedback(HapticFeedbackType.SegmentTick)
-                                        if (crossed) scrollToSentence(vm.selection.value.sentence)
+                                        val steps = if (!vm.selection.value.wordMode) {
+                                            // Entering word mode is the first step, taken at once.
+                                            val forward = if (s.leftIsForward) total.x < 0 else total.x > 0
+                                            if (forward) 1 else -1
+                                        } else {
+                                            // Already in word mode: one step per step distance, counted from touch-down.
+                                            acc.add(total.x)
+                                        }
+                                        if (steps != 0) {
+                                            val crossed = vm.stepWords(steps)
+                                            if (s.wordHaptics) haptics.performHapticFeedback(HapticFeedbackType.SegmentTick)
+                                            if (crossed) scrollToSentence(vm.selection.value.sentence)
+                                        }
                                         continue
                                     }
                                     DragAxis.VERTICAL -> {
