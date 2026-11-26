@@ -1,10 +1,12 @@
 package app.margent.data
 
 import android.content.Context
+import androidx.room.AutoMigration
 import androidx.room.ColumnInfo
 import androidx.room.Dao
 import androidx.room.Database
 import androidx.room.Entity
+import androidx.room.ForeignKey
 import androidx.room.Index
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
@@ -12,7 +14,9 @@ import androidx.room.PrimaryKey
 import androidx.room.Query
 import androidx.room.Room
 import androidx.room.RoomDatabase
+import androidx.room.Transaction
 import androidx.room.Update
+import androidx.room.Upsert
 import kotlinx.coroutines.flow.Flow
 
 /**
@@ -34,6 +38,52 @@ data class DocumentEntity(
     @ColumnInfo(defaultValue = "0") val canWrite: Boolean = false,
 )
 
+/** SPEC.md → Room schema, `annotation` table. Offsets are source UTF-16 indices. */
+@Entity(
+    tableName = "annotation",
+    foreignKeys = [ForeignKey(entity = DocumentEntity::class, parentColumns = ["id"], childColumns = ["documentId"], onDelete = ForeignKey.CASCADE)],
+    indices = [Index("documentId")],
+)
+data class AnnotationEntity(
+    @PrimaryKey val id: String,
+    val documentId: Long,
+    /** SENTENCE or WORD. */
+    val unitKind: String,
+    val start: Int,
+    val end: Int,
+    val exact: String,
+    val prefix: String,
+    val suffix: String,
+    val text: String,
+    val language: String,
+    /** ANCHORED or ORPHANED. */
+    val status: String,
+    val createdAt: Long,
+    val modifiedAt: Long,
+)
+
+/** SPEC.md → Room schema, `clip` table (used from M3 on). */
+@Entity(
+    tableName = "clip",
+    foreignKeys = [ForeignKey(entity = AnnotationEntity::class, parentColumns = ["id"], childColumns = ["annotationId"], onDelete = ForeignKey.CASCADE)],
+    indices = [Index("annotationId")],
+)
+data class ClipEntity(
+    @PrimaryKey val id: String,
+    val annotationId: String,
+    val fileName: String,
+    val durationMs: Long,
+    val transcript: String,
+    val language: String,
+    /** L1, L2 or L3 (SPEC.md → Degradation ladder). */
+    val recognizerLevel: String,
+    /** DONE, PENDING or FAILED. */
+    val transcriptStatus: String,
+    val createdAt: Long,
+    /** Order within the note. */
+    val position: Int,
+)
+
 @Dao
 interface DocumentDao {
     @Query("SELECT * FROM document ORDER BY lastOpenedAt DESC LIMIT :limit")
@@ -48,6 +98,9 @@ interface DocumentDao {
     @Query("SELECT * FROM document WHERE contentSha256 = :sha ORDER BY lastOpenedAt DESC LIMIT 1")
     suspend fun bySha(sha: String): DocumentEntity?
 
+    @Query("SELECT * FROM document")
+    suspend fun all(): List<DocumentEntity>
+
     @Insert(onConflict = OnConflictStrategy.ABORT)
     suspend fun insert(doc: DocumentEntity): Long
 
@@ -58,9 +111,63 @@ interface DocumentDao {
     suspend fun delete(id: Long)
 }
 
-@Database(entities = [DocumentEntity::class], version = 1, exportSchema = true)
+@Dao
+interface AnnotationDao {
+    @Query("SELECT * FROM annotation WHERE documentId = :documentId ORDER BY start, `end`")
+    fun forDocument(documentId: Long): Flow<List<AnnotationEntity>>
+
+    @Query("SELECT * FROM annotation WHERE documentId = :documentId")
+    suspend fun forDocumentOnce(documentId: Long): List<AnnotationEntity>
+
+    @Query("SELECT * FROM annotation WHERE id = :id")
+    suspend fun byId(id: String): AnnotationEntity?
+
+    @Upsert
+    suspend fun upsert(a: AnnotationEntity)
+
+    @Upsert
+    suspend fun upsertAll(a: List<AnnotationEntity>)
+
+    @Query("DELETE FROM annotation WHERE id = :id")
+    suspend fun delete(id: String)
+
+    @Query("SELECT * FROM clip WHERE annotationId = :annotationId ORDER BY position")
+    suspend fun clips(annotationId: String): List<ClipEntity>
+
+    @Query("SELECT clip.* FROM clip JOIN annotation ON clip.annotationId = annotation.id WHERE annotation.documentId = :documentId ORDER BY clip.position")
+    fun clipsForDocument(documentId: Long): Flow<List<ClipEntity>>
+
+    @Query("SELECT * FROM clip WHERE transcriptStatus = 'PENDING'")
+    suspend fun pendingClips(): List<ClipEntity>
+
+    @Query("SELECT * FROM clip")
+    suspend fun allClips(): List<ClipEntity>
+
+    @Upsert
+    suspend fun upsertClip(c: ClipEntity)
+
+    @Query("DELETE FROM clip WHERE id = :id")
+    suspend fun deleteClip(id: String)
+
+    /** Replaces an annotation and its clip rows in one transaction. */
+    @Transaction
+    suspend fun replace(a: AnnotationEntity, clips: List<ClipEntity>) {
+        upsert(a)
+        val keep = clips.map { it.id }.toSet()
+        for (old in clips(a.id)) if (old.id !in keep) deleteClip(old.id)
+        for (c in clips) upsertClip(c)
+    }
+}
+
+@Database(
+    entities = [DocumentEntity::class, AnnotationEntity::class, ClipEntity::class],
+    version = 2,
+    exportSchema = true,
+    autoMigrations = [AutoMigration(from = 1, to = 2)],
+)
 abstract class MargentDatabase : RoomDatabase() {
     abstract fun documents(): DocumentDao
+    abstract fun annotations(): AnnotationDao
 
     companion object {
         fun create(context: Context): MargentDatabase =

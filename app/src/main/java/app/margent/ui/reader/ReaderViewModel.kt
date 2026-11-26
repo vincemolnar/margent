@@ -16,13 +16,27 @@ import app.margent.core.model.Sentence
 import app.margent.core.model.Span
 import app.margent.core.segment.DocumentBuilder
 import app.margent.core.segment.SentenceRules
+import app.margent.core.model.AnchorStatus
+import app.margent.core.model.Annotation
+import app.margent.core.model.AnnotationMatching
+import app.margent.core.model.AnnotationTarget
+import app.margent.core.model.UnitKind
+import app.margent.core.note.NoteEvent
+import app.margent.core.note.NoteMachine
+import app.margent.core.note.NoteState
+import app.margent.data.Clip
 import app.margent.data.DocumentEntity
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.util.UUID
 
 /** Everything the raw view needs, built off the main thread. */
 class LoadedDocument(
@@ -45,6 +59,21 @@ sealed interface ReaderState {
     class Ready(val doc: LoadedDocument) : ReaderState
 }
 
+/** The note being edited in the note sheet. */
+data class NoteDraft(
+    val target: AnnotationTarget,
+    /** Sentence / Word / Table / Image … for the sheet's excerpt line. */
+    val kindLabel: String,
+    val existing: Annotation?,
+    val text: String,
+    val language: String,
+    val clips: List<Clip> = emptyList(),
+    val originalClips: List<Clip> = emptyList(),
+    /** Live partial transcript, shown inline in a quieter colour until final (M3). */
+    val partial: String = "",
+    val id: String = existing?.id ?: UUID.randomUUID().toString(),
+)
+
 /** The selection is a pure function of scroll (sentence mode) or of drag steps (word mode). */
 data class Selection(val sentence: Int = -1, val word: WordPos? = null) {
     val wordMode: Boolean get() = word != null
@@ -61,10 +90,6 @@ class ReaderViewModel(app: Application, private val documentId: Long) : AndroidV
     /** Hysteresis threshold in px, set by the screen from 4 dp. */
     var hysteresis = SentenceHysteresis(12f)
         private set
-
-    init {
-        load()
-    }
 
     fun setHysteresisPx(px: Float) {
         hysteresis = SentenceHysteresis(px).also { if (_selection.value.sentence >= 0) it.reset(_selection.value.sentence) }
@@ -123,9 +148,20 @@ class ReaderViewModel(app: Application, private val documentId: Long) : AndroidV
 
     /** The reading cursor moved into [sentence] after [scrollPos] px of scroll. */
     fun onCursor(scrollPos: Float, sentence: Int) {
-        if (sentence < 0 || _selection.value.wordMode) return
+        if (sentence < 0 || _selection.value.wordMode || _noteState.value.inNoteMode) return
         val selected = hysteresis.update(scrollPos, sentence)
         if (selected != _selection.value.sentence) _selection.value = Selection(selected)
+    }
+
+    /**
+     * Scrolling came to rest with the cursor in [sentence]: hysteresis only damps flicker
+     * while moving, so at rest the selection follows the focus line (a fling passes sentences
+     * too fast for the 4 dp rule, and may stop abruptly at the end of the document).
+     */
+    fun settleCursor(sentence: Int) {
+        if (sentence < 0 || _selection.value.wordMode || _noteState.value.inNoteMode) return
+        hysteresis.reset(sentence)
+        if (sentence != _selection.value.sentence) _selection.value = Selection(sentence)
     }
 
     // ── Word mode ────────────────────────────────────────────────────────────
@@ -133,7 +169,7 @@ class ReaderViewModel(app: Application, private val documentId: Long) : AndroidV
     /** Applies [steps] word steps (positive = forward). Returns true when the sentence changed. */
     fun stepWords(steps: Int): Boolean {
         val s = sentences()
-        if (s.isEmpty() || steps == 0) return false
+        if (s.isEmpty() || steps == 0 || _noteState.value.inNoteMode) return false
         val current = _selection.value
         val startSentence = current.sentence.coerceIn(0, s.size - 1)
         var pos = current.word ?: WordStepper.enter(s, startSentence, forward = steps > 0)
@@ -146,7 +182,7 @@ class ReaderViewModel(app: Application, private val documentId: Long) : AndroidV
     /** A vertical drag ends word mode; the sentence of the current word stays selected. */
     fun exitWordMode() {
         val current = _selection.value
-        if (!current.wordMode) return
+        if (!current.wordMode || _noteState.value.inNoteMode) return
         _selection.value = Selection(current.sentence)
         hysteresis.reset(current.sentence)
     }
@@ -155,6 +191,193 @@ class ReaderViewModel(app: Application, private val documentId: Long) : AndroidV
     fun resetHysteresis() {
         val s = _selection.value.sentence
         if (s >= 0) hysteresis.reset(s)
+    }
+
+    /** Selects a unit directly (Notes list), in word mode when [word] is given. */
+    fun select(sentence: Int, word: Int?) {
+        _selection.value = if (word == null) Selection(sentence) else Selection(sentence, WordPos(sentence, word))
+        hysteresis.reset(sentence)
+    }
+
+    // ── Notes (SPEC.md → Note mode) ──────────────────────────────────────────
+
+    val annotations: StateFlow<List<Annotation>> = container.annotations.forDocument(documentId)
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    val clips: StateFlow<List<Clip>> = container.annotations.clipsForDocument(documentId)
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    private val _note = MutableStateFlow<NoteDraft?>(null)
+    val note: StateFlow<NoteDraft?> = _note.asStateFlow()
+
+    private val _noteState = MutableStateFlow(NoteState.READING)
+    val noteState: StateFlow<NoteState> = _noteState.asStateFlow()
+
+    /** A cancelled draft with typed or dictated text, restorable for 5 s. */
+    private val _undo = MutableStateFlow<NoteDraft?>(null)
+    val undo: StateFlow<NoteDraft?> = _undo.asStateFlow()
+    private var undoJob: Job? = null
+
+    private val prefs = app.getSharedPreferences("note-language", android.content.Context.MODE_PRIVATE)
+
+    fun transition(event: NoteEvent): Boolean {
+        val next = NoteMachine.next(_noteState.value, event) ?: return false
+        _noteState.value = next
+        return true
+    }
+
+    /** The unit under the selection, as an annotation target, or null when nothing is selected. */
+    private fun selectedTarget(doc: LoadedDocument): Pair<AnnotationTarget, String>? {
+        val sel = _selection.value
+        val s = doc.sentences.getOrNull(sel.sentence) ?: return null
+        val word = sel.word?.takeIf { it.word >= 0 }?.let { s.words.getOrNull(it.word) }
+        return if (word != null) {
+            AnnotationTarget.of(doc.source, UnitKind.WORD, word.start, word.end) to "Word"
+        } else {
+            AnnotationTarget.of(doc.source, UnitKind.SENTENCE, s.start, s.end) to kindLabel(s.kind)
+        }
+    }
+
+    /** Opens the note for exactly the selected unit: the existing one on that span, or a new one. */
+    fun openNote(event: NoteEvent = NoteEvent.TAP_UNIT): Boolean {
+        val doc = (_state.value as? ReaderState.Ready)?.doc ?: return false
+        if (_noteState.value != NoteState.READING) return false
+        val (target, label) = selectedTarget(doc) ?: return false
+        val existing = annotations.value.firstOrNull {
+            it.status == AnchorStatus.ANCHORED && it.target.unitKind == target.unitKind &&
+                AnnotationMatching.sameSpan(doc.source, it.target.span, target.span)
+        }
+        val language = existing?.language ?: prefs.getString("doc-$documentId", null) ?: doc.language
+        startDraft(NoteDraft(target, label, existing, existing?.text.orEmpty(), language))
+        return transition(event)
+    }
+
+    /** Opens an existing annotation from the Notes list. */
+    fun openExisting(a: Annotation) {
+        if (_noteState.value != NoteState.READING) return
+        startDraft(NoteDraft(a.target, if (a.target.unitKind == UnitKind.WORD) "Word" else "Sentence", a, a.text, a.language))
+        transition(NoteEvent.TAP_UNIT)
+    }
+
+    private fun startDraft(draft: NoteDraft) {
+        _undo.value = null
+        _note.value = draft
+        val existing = draft.existing ?: return
+        viewModelScope.launch {
+            val clips = container.annotations.clips(existing.id)
+            _note.value = _note.value?.takeIf { it.existing?.id == existing.id }?.copy(clips = clips, originalClips = clips)
+        }
+    }
+
+    fun editText(text: String) {
+        _note.value = _note.value?.copy(text = text)
+    }
+
+    fun setNoteLanguage(language: String) {
+        _note.value = _note.value?.copy(language = language)
+        prefs.edit().putString("doc-$documentId", language).apply()
+    }
+
+    fun updateDraft(transform: (NoteDraft) -> NoteDraft) {
+        _note.value = _note.value?.let(transform)
+    }
+
+    /** Save; empty text and no clips deletes the note (SPEC.md → Note mode). */
+    fun saveNote() {
+        val draft = _note.value ?: return
+        if (!_noteState.value.canSave) return
+        val docId = documentId
+        viewModelScope.launch {
+            val now = System.currentTimeMillis()
+            if (draft.text.isBlank() && draft.clips.isEmpty()) {
+                draft.existing?.let { container.annotations.delete(it.id) }
+            } else {
+                val a = Annotation(
+                    id = draft.existing?.id ?: draft.id,
+                    target = draft.target,
+                    text = draft.text.trim(),
+                    language = draft.language,
+                    status = AnchorStatus.ANCHORED,
+                    createdAt = draft.existing?.createdAt ?: now,
+                    modifiedAt = now,
+                )
+                container.annotations.save(docId, a, draft.clips)
+            }
+        }
+        closeNote(NoteEvent.SAVE)
+    }
+
+    fun deleteNote() {
+        val draft = _note.value ?: return
+        if (!_noteState.value.canSave) return
+        draft.existing?.let { viewModelScope.launch { container.annotations.delete(it.id) } }
+        closeNote(NoteEvent.SAVE)
+    }
+
+    /** Cancel (also Back): discards changes; typed or dictated text stays restorable for 5 s. */
+    fun cancelNote() {
+        val draft = _note.value ?: return
+        if (!_noteState.value.canSave) return
+        val changed = draft.text != (draft.existing?.text ?: "") || draft.clips != draft.originalClips
+        // Clips recorded in this draft and not saved are discarded with it.
+        val newClips = draft.clips.filter { c -> draft.originalClips.none { it.id == c.id } }
+        closeNote(NoteEvent.CANCEL)
+        if (changed) {
+            _undo.value = draft
+            undoJob?.cancel()
+            undoJob = viewModelScope.launch {
+                delay(5_000)
+                if (_undo.value === draft) {
+                    _undo.value = null
+                    for (c in newClips) container.annotations.clipFile(c.annotationId, c.id).delete()
+                }
+            }
+        }
+    }
+
+    fun undoCancel() {
+        val draft = _undo.value ?: return
+        if (_noteState.value != NoteState.READING) return
+        _undo.value = null
+        undoJob?.cancel()
+        _note.value = draft
+        transition(NoteEvent.TAP_UNIT)
+    }
+
+    private fun closeNote(event: NoteEvent) {
+        transition(event)
+        _note.value = null
+        _noteState.value = NoteState.READING
+    }
+
+    private fun kindLabel(kind: Sentence.Kind): String = when (kind) {
+        Sentence.Kind.SENTENCE -> "Sentence"
+        Sentence.Kind.HEADING -> "Heading"
+        Sentence.Kind.CODE -> "Code block"
+        Sentence.Kind.TABLE -> "Table"
+        Sentence.Kind.TABLE_ROW -> "Table row"
+        Sentence.Kind.IMAGE -> "Image"
+        Sentence.Kind.HTML -> "HTML"
+        Sentence.Kind.FRONT_MATTER -> "Front matter"
+    }
+
+    /** The sentence (and word) of the unit an annotation sits on, if it matches one. */
+    fun unitOf(a: Annotation): Pair<Int, Int?>? {
+        val doc = (_state.value as? ReaderState.Ready)?.doc ?: return null
+        val src = doc.source
+        val idx = app.margent.core.cursor.sentenceAt(doc.sentences, a.target.start)
+        val s = doc.sentences.getOrNull(idx) ?: return null
+        return if (a.target.unitKind == UnitKind.WORD) {
+            val w = s.words.indexOfFirst { AnnotationMatching.sameSpan(src, it.span, a.target.span) }
+            if (w >= 0) idx to w else idx to null
+        } else {
+            idx to null
+        }
+    }
+
+    // Last in the class: every property above is initialised before loading starts.
+    init {
+        load()
     }
 
     companion object {
