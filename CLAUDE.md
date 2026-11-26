@@ -8,7 +8,7 @@ Margent is an Android app for reviewing (mostly AI-generated) Markdown on a phon
 - Do not change the spec silently. If something in SPEC.md is wrong or impossible, say so and propose an edit to SPEC.md in the same change.
 - `:core` is pure Kotlin/JVM: no `android.*` or `androidx.*` imports. Segmentation, cursor mapping, anchoring, export and import live there.
 - Every pure function in `:core` gets JVM unit tests before UI that depends on it is written. Run `./gradlew :core:test` before declaring a task done.
-- Target device: Samsung Galaxy S23 Ultra, Android 16. minSdk 33, targetSdk/compileSdk 36. Kotlin, Jetpack Compose, Material 3.
+- Target device: Samsung Galaxy S23 Ultra, Android 16. minSdk 33, targetSdk 36, compileSdk 37.2 (current AndroidX requires it; see SPEC.md → Platform and stack). Kotlin, Jetpack Compose, Material 3.
 - No network permission except for the optional whisper model download. No analytics, no crash reporting services.
 - Keep dependencies to those named in SPEC.md (Platform and stack); ask before adding others.
 

@@ -1,12 +1,11 @@
 [versions]
 agp = "9.5.3"
 kotlin = "2.4.21"
-# Pinned for compileSdk 36 (SPEC.md): Compose 1.12+ (BOM 2026.08.00+), core 1.19+ and the
-# lifecycle Compose artifacts 2.11+ need compileSdk 37 (minCompileSdk in their AAR metadata).
-composeBom = "2026.06.01"
+# These need compileSdk 37.1 or newer (minCompileSdk in their AAR metadata); SPEC.md → Platform.
+composeBom = "2026.11.01"
 activityCompose = "1.13.0"
-coreKtx = "1.18.0"
-lifecycle = "2.10.0"
+coreKtx = "1.19.1"
+lifecycle = "2.11.1"
 coroutines = "1.11.0"
 
 [libraries]

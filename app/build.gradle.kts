@@ -11,7 +11,12 @@ val sharedDebugKeystore = providers.environmentVariable("MARGENT_DEBUG_KEYSTORE"
 
 android {
     namespace = "app.margent"
-    compileSdk = 36
+    // compileSdk 37.2 for current AndroidX; targetSdk stays 36 (Android 16 behaviour). SPEC.md → Platform.
+    compileSdk {
+        version = release(37) {
+            minorApiLevel = 2
+        }
+    }
 
     defaultConfig {
         applicationId = "app.margent"

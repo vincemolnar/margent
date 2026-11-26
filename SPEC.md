@@ -52,7 +52,7 @@ Kotlin + Jetpack Compose, minSdk 33 (Android 13), single-activity app, no networ
 | Fuzzy anchoring | diff-match-patch (Java port) | `match_main` for re-anchoring quotes. |
 | Serialization / export | kotlinx.serialization, `java.util.zip`, `FileProvider` | — |
 
-Target device: Samsung Galaxy S23 Ultra on Android 16 (compileSdk and targetSdk 36). Every API in this spec is available there, including Android 14's automatic language switch.
+Target device: Samsung Galaxy S23 Ultra on Android 16 (targetSdk 36). compileSdk is 37.2, because current AndroidX releases (Compose 1.12+, core 1.19+, lifecycle-compose 2.11+) require compileSdk 37.1 or newer; this changes only which APIs compile, not runtime behaviour, and lint's NewApi check guards against calling API 37 methods. Every API in this spec is available on the target device, including Android 14's automatic language switch.
 
 **Document sources.** Everything goes through the Storage Access Framework; no cloud SDKs.
 
