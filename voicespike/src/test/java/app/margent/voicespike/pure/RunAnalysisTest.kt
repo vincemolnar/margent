@@ -39,6 +39,19 @@ class RunAnalysisTest {
     }
 
     @Test
+    fun immediateRefusalIsNoneNotL2() {
+        // Seen on the S23 Ultra: ready at +91, ERROR_LANGUAGE_NOT_SUPPORTED at +100, release at +3947.
+        val events = listOf(
+            Event(91, READY),
+            Event(100, ERROR, "ERROR_LANGUAGE_NOT_SUPPORTED"),
+            Event(3_947, RELEASE),
+        )
+        val s = RunAnalysis.summarize(config, events, listOf(session(91, null)), 4096, "")
+        assertEquals(Level.NONE, s.level)
+        assertTrue("refused: ERROR_LANGUAGE_NOT_SUPPORTED" in s.levelReason, s.levelReason)
+    }
+
+    @Test
     fun noReadyAndNoDrainIsNone() {
         assertEquals(Level.NONE, RunAnalysis.classify(true, false, session(null, null), 4096, 2_000).first)
         assertEquals(Level.NONE, RunAnalysis.classify(true, false, null, 4096, 2_000).first)

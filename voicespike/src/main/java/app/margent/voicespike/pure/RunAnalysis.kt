@@ -32,7 +32,8 @@ data class ClipStats(val fileName: String, val durationMs: Long, val sizeBytes: 
 /**
  * SPEC.md → Speech recognition → Degradation ladder. L1: recognizer consumes injected audio;
  * L2: it ignores EXTRA_AUDIO_SOURCE (pipe not read within 1 s of onReadyForSpeech).
- * BASELINE: injection was switched off for this run. NONE: no session came up.
+ * BASELINE: injection was switched off for this run. NONE: no usable session (never ready, or
+ * refused with an error before the L2 window closed).
  * INCONCLUSIVE: the session ended before the 1 s window closed.
  */
 enum class Level { L1, L2, BASELINE, NONE, INCONCLUSIVE }
@@ -87,8 +88,15 @@ object RunAnalysis {
         }
         val errors = events.filter { it.kind == EventKind.ERROR }.map { "${it.text} at +${it.atMs} ms" }
         val gotText = text.isNotBlank()
-        val lastEventMs = events.maxOfOrNull { it.atMs } ?: 0L
-        val (level, reason) = classify(config.injectAudio, gotText, sessions.firstOrNull(), pipeCapacityBytes, lastEventMs)
+        // The first session ends at its first terminal event, not at the release.
+        val firstEnd = events.firstOrNull {
+            it.kind == EventKind.ERROR || it.kind == EventKind.RESULTS || it.kind == EventKind.END_SEGMENTED
+        }
+        val firstEndMs = firstEnd?.atMs ?: events.maxOfOrNull { it.atMs } ?: 0L
+        val firstEndError = firstEnd?.takeIf { it.kind == EventKind.ERROR }?.text
+        val (level, reason) = classify(
+            config.injectAudio, gotText, sessions.firstOrNull(), pipeCapacityBytes, firstEndMs, firstEndError,
+        )
 
         return RunSummary(
             config = config,
@@ -117,7 +125,8 @@ object RunAnalysis {
         gotText: Boolean,
         firstSession: SessionStats?,
         pipeCapacityBytes: Int?,
-        lastEventMs: Long,
+        firstSessionEndMs: Long,
+        firstSessionError: String? = null,
     ): Pair<Level, String> {
         val textNote = if (gotText) "text received" else "NO TEXT"
         if (!injectAudio) {
@@ -136,8 +145,12 @@ object RunAnalysis {
         // The pipe can only be seen as read once more than its capacity was accepted, so the
         // window is widened by the time the capacity represents.
         val window = L2_WINDOW_MS + (pipeCapacityBytes?.let { capacityMs(it) } ?: 0L)
-        if (lastEventMs - ready < window) {
-            return Level.INCONCLUSIVE to "session ended ${lastEventMs - ready} ms after ready, before the $window ms window; $textNote"
+        if (firstSessionEndMs - ready < window) {
+            if (firstSessionError != null) {
+                return Level.NONE to "recognizer refused: $firstSessionError ${firstSessionEndMs - ready} ms after ready, " +
+                    "so injection was not tested; $textNote"
+            }
+            return Level.INCONCLUSIVE to "session ended ${firstSessionEndMs - ready} ms after ready, before the $window ms window; $textNote"
         }
         val mic = if (gotText) " (text came from the recognizer's own mic)" else ""
         return Level.L2 to "pipe not read within $window ms of ready$mic; $textNote"
