@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Text lines with one highlighted sentence and a note dot in the margin. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path android:fillColor="#FFFFFFFF" android:pathData="M40,36h32v4h-32z" />
+    <path android:fillColor="#FFFFD27A" android:pathData="M38,46h36v8h-36z" />
+    <path android:fillColor="#FF2B3A55" android:pathData="M40,48h28v4h-28z" />
+    <path android:fillColor="#FFFFFFFF" android:pathData="M40,60h32v4h-32z" />
+    <path android:fillColor="#FFFFFFFF" android:pathData="M40,70h22v4h-22z" />
+    <path android:fillColor="#FFFFD27A" android:pathData="M31,50m-3,0a3,3 0,1 1,6 0a3,3 0,1 1,-6 0" />
+</vector>

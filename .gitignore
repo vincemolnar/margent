@@ -1,0 +1,33 @@
+# Real review documents never go in the public repo (CLAUDE.md → Public repo hygiene)
+fixtures-private/
+
+# Signing keys and their credentials
+*.jks
+*.keystore
+keystore.properties
+
+# Machine-local SDK path
+local.properties
+
+# Voice recordings, except synthetic test resources
+*.m4a
+!**/src/test/resources/**/*.m4a
+!**/src/androidTest/resources/**/*.m4a
+
+# Build outputs
+build/
+.gradle/
+.kotlin/
+*.apk
+*.aab
+*.ap_
+*.dex
+captures/
+.externalNativeBuild/
+.cxx/
+
+# IDE
+.idea/
+*.iml
+.vscode/
+.DS_Store
