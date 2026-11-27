@@ -27,6 +27,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Text
 import android.widget.Toast
+import app.margent.settings.ReaderSettings
 import app.margent.ui.reader.ImportTargetDialog
 import app.margent.ui.reader.ReaderScreen
 import app.margent.ui.reader.rememberShareActions
@@ -113,7 +114,10 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         if (savedInstanceState == null) handleIntent(intent)
-        setContent { MargentTheme { Surface(Modifier.fillMaxSize()) { Root() } } }
+        setContent {
+            val appearance by app.settings.settings.collectAsStateWithLifecycle()
+            MargentTheme(appearance.theme) { Surface(Modifier.fillMaxSize()) { Root() } }
+        }
     }
 
     /** SPEC.md → Note mode: recording and recognition stop when the app goes to the background. */
@@ -179,6 +183,7 @@ class MainActivity : ComponentActivity() {
                     onBack = { nav.go(Screen.Start) },
                     onOpenSettings = { nav.go(Screen.Settings(s)) },
                     voice = rememberVoiceHooks(vm),
+                    onSheetSide = { right -> app.settings.update { it.copy(sheetButtonsRight = right) } },
                     extraMenu = { close ->
                         DropdownMenuItem(text = { Text("Share review…") }, onClick = { close(); share.review() })
                         DropdownMenuItem(text = { Text("Export…") }, onClick = { close(); share.export() })
@@ -259,8 +264,13 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
-fun MargentTheme(content: @Composable () -> Unit) {
+fun MargentTheme(theme: ReaderSettings.Theme = ReaderSettings.Theme.SYSTEM, content: @Composable () -> Unit) {
     val context = LocalContext.current
-    val colors = if (isSystemInDarkTheme()) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
+    val dark = when (theme) {
+        ReaderSettings.Theme.SYSTEM -> isSystemInDarkTheme()
+        ReaderSettings.Theme.LIGHT -> false
+        ReaderSettings.Theme.DARK -> true
+    }
+    val colors = if (dark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
     MaterialTheme(colorScheme = colors, content = content)
 }

@@ -20,6 +20,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.Density
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -140,8 +143,9 @@ fun UnitReader(
         )
     }
     highlight.fade = { fade.value }
-    highlight.primary = MaterialTheme.colorScheme.primary
-    highlight.tertiary = MaterialTheme.colorScheme.tertiary
+    highlight.primary = settings.selectionColor.takeIf { it != 0 }?.let { Color(it) } ?: MaterialTheme.colorScheme.primary
+    highlight.tertiary = settings.noteColor.takeIf { it != 0 }?.let { Color(it) } ?: MaterialTheme.colorScheme.tertiary
+    highlight.strength = settings.highlightStrength
     highlight.density = density.density
     LaunchedEffect(annotations) {
         highlight.notes = annotations.filter { it.status == AnchorStatus.ANCHORED && it.target.end <= doc.source.length }.map { it.target.span }
@@ -388,13 +392,16 @@ fun UnitReader(
                     }
                 },
         ) {
-            LazyColumn(
-                state = listState,
-                modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(top = topPad, bottom = bottomPad),
-            ) {
-                items(adapter.itemCount, key = { it }) { index ->
-                    adapter.Item(index, geometry, highlight)
+            // Settings → Text size scales the reading text only (sp), not the app's chrome.
+            CompositionLocalProvider(LocalDensity provides Density(density.density, density.fontScale * settings.textScale)) {
+                LazyColumn(
+                    state = listState,
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(top = topPad, bottom = bottomPad),
+                ) {
+                    items(adapter.itemCount, key = { it }) { index ->
+                        adapter.Item(index, geometry, highlight)
+                    }
                 }
             }
             if (doc.tooLarge) {

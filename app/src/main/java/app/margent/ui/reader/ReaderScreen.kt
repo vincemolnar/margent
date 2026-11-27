@@ -82,7 +82,11 @@ import app.margent.core.model.Sentence
 import app.margent.core.model.Span
 import app.margent.core.note.NoteEvent
 import app.margent.core.note.NoteState
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import app.margent.settings.ReaderSettings
+import app.margent.ui.AppIcons
+import app.margent.ui.flag
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
@@ -117,6 +121,8 @@ fun ReaderScreen(
     onBack: () -> Unit,
     onOpenSettings: () -> Unit,
     voice: VoiceHooks = VoiceHooks.None,
+    /** The note sheet's buttons were swiped to the right (true) or left (false). */
+    onSheetSide: (Boolean) -> Unit = {},
     extraMenu: @Composable (close: () -> Unit) -> Unit = {},
 ) {
     val state by vm.state.collectAsStateWithLifecycle()
@@ -209,6 +215,8 @@ fun ReaderScreen(
                 onSave = vm::saveNote,
                 onDelete = vm::deleteNote,
                 onSheetTop = { sheetTop = it },
+                buttonsRight = settings.sheetButtonsRight,
+                onButtonsSide = onSheetSide,
                 modifier = Modifier.align(Alignment.BottomCenter),
                 fieldModifier = voice.fieldModifier(),
                 voiceSlot = { voice.Indicator() },
@@ -292,7 +300,7 @@ private fun TopBar(
             Modifier.statusBarsPadding().padding(horizontal = 4.dp, vertical = 2.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            TextButton(onClick = onBack) { Text("‹", style = MaterialTheme.typography.headlineSmall) }
+            IconButton(onClick = onBack) { Icon(AppIcons.Back, contentDescription = "Back to documents") }
             Text(
                 title,
                 Modifier.weight(1f),
@@ -300,15 +308,18 @@ private fun TopBar(
                 overflow = TextOverflow.Ellipsis,
                 style = MaterialTheme.typography.titleMedium,
             )
-            if (onEdit != null) TextButton(onClick = onEdit) { Text("Edit") }
+            if (onEdit != null) IconButton(onClick = onEdit) { Icon(AppIcons.Edit, contentDescription = "Edit the source") }
             if (rendered != null) {
-                TextButton(onClick = { onRendered(!rendered) }) { Text(if (rendered) "Rendered" else "Raw") }
+                // The icon shows the view a tap switches to.
+                IconButton(onClick = { onRendered(!rendered) }) {
+                    if (rendered) {
+                        Icon(AppIcons.Code, contentDescription = "Show the raw source")
+                    } else {
+                        Icon(AppIcons.Visibility, contentDescription = "Show rendered")
+                    }
+                }
             }
-            // Language: Auto (guess) → EN → HU → Auto.
-            val label = when (language) {
-                null -> "Auto·${(detected ?: "en").uppercase()}"
-                else -> language.uppercase()
-            }
+            // Language: Auto (guess) → English → Hungarian → Auto; a guessed language is marked "auto".
             TextButton(onClick = {
                 onLanguage(
                     when (language) {
@@ -317,9 +328,14 @@ private fun TopBar(
                         else -> null
                     },
                 )
-            }) { Text(label) }
+            }) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(flag(language ?: detected ?: "en"), style = MaterialTheme.typography.titleMedium)
+                    if (language == null) Text("auto", style = MaterialTheme.typography.labelSmall)
+                }
+            }
             Box {
-                TextButton(onClick = { menu = true }) { Text("⋮", style = MaterialTheme.typography.titleLarge) }
+                IconButton(onClick = { menu = true }) { Icon(AppIcons.More, contentDescription = "More") }
                 DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                     DropdownMenuItem(text = { Text("Notes") }, onClick = { menu = false; onNotes() })
                     extraMenu { menu = false }

@@ -144,9 +144,9 @@ This gives every sentence a slice of scroll proportional to its length on that l
 | Annotated and selected | Selection tint over annotation tint; gutter dot turns solid |
 | Orphaned annotation | Not shown in text; listed under "Detached notes" |
 
-Highlight changes cross-fade over 120 ms. Haptics: a light segment tick per word step; none on sentence change by default.
+The tints above are multiplied by Settings → Highlight strength (1–4×, default 2×: the base values proved too faint on the phone), capped at 85 %. Settings → Appearance also sets the selection and note colours (theme colours by default), the theme (system, light, dark) and the reading text size (80–160 %, reading text only). Highlight changes cross-fade over 120 ms. Haptics: a light segment tick per word step; none on sentence change by default.
 
-**Chrome.** A top bar (file name, Review/Edit switch, Rendered/Raw switch, overflow: Notes list, Export, Settings) that hides on scroll and returns on a short upward scroll. The Notes list shows all annotations in document order; tapping one scrolls its unit to the focus line and selects it.
+**Chrome.** A top bar of icons (back, file name, Edit, Rendered/Raw switch showing the view a tap switches to, the document language as a flag marked "auto" when guessed, overflow: Notes list, Share review, Export, Import, Settings, Document info) that hides on scroll and returns on a short upward scroll. The Notes list shows all annotations in document order; tapping one scrolls its unit to the focus line and selects it.
 
 ## Note mode
 
@@ -157,7 +157,7 @@ Note mode freezes the selection and turns scrolling into plain viewing; Save or 
 - An excerpt of the target unit (first 80 characters, one line, quiet text), with the unit kind (Sentence / Word / Table / Image).
 - The note text field, 1–6 lines, scrolling beyond that. Partial voice results appear inline in a quieter colour until finalised.
 - Clip list, if any: play/pause, duration, delete; the clip's transcript shown beneath it in small text.
-- A row with the EN/HU language chip, a mic state indicator, and Cancel / Save (plus Delete for an existing note).
+- A row with the language chips as flags (🇬🇧 / 🇭🇺), a mic state indicator, and Cancel / Delete / Save as icons (✕, bin, ✓; Delete only for an existing note). For left- or right-hand use, swiping that row towards a side moves the buttons there (Save nearest the edge) and the flags to the other side; Settings → Appearance has the same choice.
 
 **Behaviour:**
 

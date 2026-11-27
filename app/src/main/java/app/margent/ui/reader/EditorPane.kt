@@ -12,7 +12,6 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.input.OutputTransformation
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -33,7 +32,11 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.margent.core.model.AnchorStatus
+import androidx.compose.material3.FilledIconButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import app.margent.settings.ReaderSettings
+import app.margent.ui.AppIcons
 
 /**
  * SPEC.md → Edit mode: a full-screen text field on the source (TextFieldState, undo/redo,
@@ -50,7 +53,8 @@ fun EditorPane(vm: ReaderViewModel, doc: LoadedDocument, settings: ReaderSetting
     // Edit mode starts with the cursor at the selected unit, focused, so keys go to the text.
     val focus = remember { FocusRequester() }
     LaunchedEffect(state) { runCatching { focus.requestFocus() } }
-    val tint = MaterialTheme.colorScheme.tertiary.copy(alpha = 0.12f)
+    val noteColor = settings.noteColor.takeIf { it != 0 }?.let { androidx.compose.ui.graphics.Color(it) } ?: MaterialTheme.colorScheme.tertiary
+    val tint = noteColor.copy(alpha = (0.07f * settings.highlightStrength).coerceAtMost(0.85f))
     val saveAs = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/markdown")) { uri ->
         if (uri != null) vm.saveAsCopy(uri)
     }
@@ -60,7 +64,7 @@ fun EditorPane(vm: ReaderViewModel, doc: LoadedDocument, settings: ReaderSetting
     Column(Modifier.fillMaxSize()) {
         Surface(tonalElevation = 3.dp) {
             Row(Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                TextButton(onClick = { if (dirty) confirmLeave = true else vm.leaveEdit() }) { Text("‹ Review") }
+                IconButton(onClick = { if (dirty) confirmLeave = true else vm.leaveEdit() }) { Icon(AppIcons.Back, contentDescription = "Back to review") }
                 Text(
                     (if (dirty) "● " else "") + doc.title,
                     Modifier.weight(1f),
@@ -68,16 +72,16 @@ fun EditorPane(vm: ReaderViewModel, doc: LoadedDocument, settings: ReaderSetting
                     overflow = TextOverflow.Ellipsis,
                     style = MaterialTheme.typography.titleSmall,
                 )
-                TextButton(onClick = { vm.undo() }, enabled = state.undoState.canUndo) { Text("↶") }
-                TextButton(onClick = { vm.redo() }, enabled = state.undoState.canRedo) { Text("↷") }
-                Button(onClick = { vm.save() }, enabled = dirty) { Text("Save") }
+                IconButton(onClick = { vm.undo() }, enabled = state.undoState.canUndo) { Icon(AppIcons.Undo, contentDescription = "Undo") }
+                IconButton(onClick = { vm.redo() }, enabled = state.undoState.canRedo) { Icon(AppIcons.Redo, contentDescription = "Redo") }
+                FilledIconButton(onClick = { vm.save() }, enabled = dirty) { Icon(AppIcons.Check, contentDescription = "Save") }
             }
         }
         val spans = notes.filter { it.status == AnchorStatus.ANCHORED }.map { it.target.span }
         BasicTextField(
             state = state,
             modifier = Modifier.fillMaxSize().imePadding().padding(horizontal = 20.dp, vertical = 12.dp).focusRequester(focus),
-            textStyle = rawStyle(settings.rawMonospace),
+            textStyle = rawStyle(settings.rawMonospace).let { it.copy(fontSize = it.fontSize * settings.textScale) },
             cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
             outputTransformation = OutputTransformation {
                 for (s in spans) {

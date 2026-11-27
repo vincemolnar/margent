@@ -50,7 +50,9 @@ fun NotesList(
     Surface(Modifier.fillMaxSize()) {
         Column(Modifier.safeDrawingPadding()) {
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(horizontal = 4.dp)) {
-                TextButton(onClick = onClose) { Text("‹", style = MaterialTheme.typography.headlineSmall) }
+                androidx.compose.material3.IconButton(onClick = onClose) {
+                    androidx.compose.material3.Icon(app.margent.ui.AppIcons.Back, contentDescription = "Back")
+                }
                 Text("Notes (${annotations.size})", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
                 if (pendingIds.isNotEmpty()) {
                     FilterChip(selected = pendingOnly, onClick = { pendingOnly = !pendingOnly }, label = { Text("Pending transcript") })
@@ -98,7 +100,7 @@ private fun NoteRow(a: Annotation, clipCount: Int, pending: Boolean, onClick: ()
         val extras = buildList {
             if (clipCount > 0) add("$clipCount clip${if (clipCount > 1) "s" else ""}")
             if (pending) add("⏱ transcript pending")
-            add(a.language.uppercase())
+            add(app.margent.ui.flag(a.language))
         }
         Text(extras.joinToString(" · "), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.tertiary)
     }

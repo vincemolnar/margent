@@ -9,13 +9,11 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -33,11 +31,21 @@ import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.material3.FilledIconButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
 import app.margent.core.note.NoteState
+import app.margent.ui.AppIcons
+import app.margent.ui.flag
 
 /**
  * The note sheet (SPEC.md → Note mode): excerpt and unit kind, the note text (1–6 lines),
- * clips, and a row with the EN/HU chip, the mic state, and Cancel / Delete / Save.
+ * clips, and a row with the language flags, the mic state, and Cancel / Delete / Save icons.
+ * Swiping that row sideways moves the buttons to the other side (left- or right-hand use).
  * [voiceSlot] holds the mic indicator and clip list (M3); [fieldModifier] lets the voice
  * layer attach its hold-to-dictate gesture to the text field.
  */
@@ -51,6 +59,10 @@ fun NoteSheet(
     onSave: () -> Unit,
     onDelete: () -> Unit,
     onSheetTop: (Float) -> Unit,
+    /** Cancel / Delete / Save on the right (language on the left), or mirrored for the left hand. */
+    buttonsRight: Boolean = true,
+    /** A horizontal swipe on the action row moves the buttons to that side. */
+    onButtonsSide: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier,
     fieldModifier: Modifier = Modifier,
     voiceSlot: @Composable () -> Unit = {},
@@ -108,20 +120,64 @@ fun NoteSheet(
                 },
             )
             clipsSlot()
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                for (lang in listOf("en", "hu")) {
-                    FilterChip(
-                        selected = draft.language == lang,
-                        onClick = { onLanguage(lang) },
-                        label = { Text(lang.uppercase()) },
-                        enabled = state.canSave,
-                    )
+            // Left/right hand: swiping the row towards a side moves the action buttons there.
+            val swipePx = with(LocalDensity.current) { 48.dp.toPx() }
+            val currentSide by rememberUpdatedState(buttonsRight)
+            val currentOnSide by rememberUpdatedState(onButtonsSide)
+            Row(
+                Modifier.fillMaxWidth().pointerInput(Unit) {
+                    var dx = 0f
+                    detectHorizontalDragGestures(
+                        onDragStart = { dx = 0f },
+                        onDragEnd = {
+                            if (dx > swipePx && !currentSide) currentOnSide(true)
+                            if (dx < -swipePx && currentSide) currentOnSide(false)
+                        },
+                    ) { change, amount ->
+                        change.consume()
+                        dx += amount
+                    }
+                },
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                val languages: @Composable () -> Unit = {
+                    for (lang in listOf("en", "hu")) {
+                        FilterChip(
+                            selected = draft.language == lang,
+                            onClick = { onLanguage(lang) },
+                            label = { Text(flag(lang), style = MaterialTheme.typography.titleMedium) },
+                            enabled = state.canSave,
+                        )
+                    }
+                    voiceSlot()
                 }
-                voiceSlot()
-                Spacer(Modifier.weight(1f))
-                TextButton(onClick = onCancel, enabled = state.canSave) { Text("Cancel") }
-                if (draft.existing != null) TextButton(onClick = onDelete, enabled = state.canSave) { Text("Delete") }
-                Button(onClick = onSave, enabled = state.canSave) { Text("Save") }
+                val actions: @Composable () -> Unit = {
+                    val buttons = buildList<@Composable () -> Unit> {
+                        add {
+                            IconButton(onClick = onCancel, enabled = state.canSave) { Icon(AppIcons.Close, contentDescription = "Cancel") }
+                        }
+                        if (draft.existing != null) {
+                            add {
+                                IconButton(onClick = onDelete, enabled = state.canSave) { Icon(AppIcons.Delete, contentDescription = "Delete note") }
+                            }
+                        }
+                        add {
+                            FilledIconButton(onClick = onSave, enabled = state.canSave) { Icon(AppIcons.Check, contentDescription = "Save note") }
+                        }
+                    }
+                    // Save sits nearest the edge, under the thumb.
+                    for (b in if (buttonsRight) buttons else buttons.reversed()) b()
+                }
+                if (buttonsRight) {
+                    languages()
+                    Spacer(Modifier.weight(1f))
+                    actions()
+                } else {
+                    actions()
+                    Spacer(Modifier.weight(1f))
+                    languages()
+                }
             }
         }
     }

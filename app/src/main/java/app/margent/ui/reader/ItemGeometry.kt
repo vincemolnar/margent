@@ -148,9 +148,13 @@ class HighlightState(
     var current: Selection by mutableStateOf(Selection())
     var notes: List<Span> by mutableStateOf(emptyList())
     var fade: () -> Float = { 1f }
+    /** Settings → Highlight strength: multiplies the SPEC tints (10 %, 22 %, 7 %). */
+    var strength: Float = 1f
     var primary: Color = Color.Blue
     var tertiary: Color = Color.Magenta
     var density: Float = 1f
+
+    fun tint(base: Float): Float = (base * strength).coerceAtMost(0.85f)
 }
 
 /** Draws note tints, gutter dots and the selection for one item, in its content coordinates. */
@@ -160,7 +164,7 @@ fun DrawScope.paintHighlights(g: ItemGeometry, h: HighlightState, gutterX: Float
     val selectedSpan = h.word(h.current) ?: h.sentence(h.current)
     for (n in h.notes) {
         if (n.end <= g.source.start || n.start >= g.source.end) continue
-        paintSpan(g, n, h.tertiary.copy(alpha = 0.07f), radius, pad, null, 0f)
+        paintSpan(g, n, h.tertiary.copy(alpha = h.tint(0.07f)), radius, pad, null, 0f)
         // The gutter dot sits where the note starts (never on a table cell).
         val startsHere = n.start >= g.source.start && n.start < g.source.end
         if (startsHere && !(g is BoxGeometry && g.kind == BoxGeometry.Kind.CELL)) {
@@ -184,12 +188,12 @@ fun DrawScope.paintHighlights(g: ItemGeometry, h: HighlightState, gutterX: Float
 private fun DrawScope.paintSelection(g: ItemGeometry, h: HighlightState, sel: Selection, alpha: Float, radius: Float, pad: Float) {
     if (alpha <= 0.01f) return
     h.sentence(sel)?.let { s ->
-        if (g !is BoxGeometry || g.kind != BoxGeometry.Kind.CELL) paintSpan(g, s, h.primary.copy(alpha = 0.10f * alpha), radius, pad, null, 0f)
+        if (g !is BoxGeometry || g.kind != BoxGeometry.Kind.CELL) paintSpan(g, s, h.primary.copy(alpha = h.tint(0.10f) * alpha), radius, pad, null, 0f)
     }
     h.word(sel)?.let { w ->
         // A word that is a whole table row is drawn on the row, not again on its cells.
         if (g is BoxGeometry && g.kind == BoxGeometry.Kind.CELL && w.start <= g.source.start && w.end >= g.source.end && w.length > g.source.length + 2) return
-        paintSpan(g, w, h.primary.copy(alpha = 0.22f * alpha), radius, pad, h.primary.copy(alpha = alpha), 2f * h.density)
+        paintSpan(g, w, h.primary.copy(alpha = h.tint(0.22f) * alpha), radius, pad, h.primary.copy(alpha = alpha), 2f * h.density)
     }
 }
 

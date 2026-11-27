@@ -32,7 +32,11 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.margent.app
 import app.margent.core.note.NoteState
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import app.margent.core.voice.VoiceLevel
+import app.margent.ui.AppIcons
+import app.margent.ui.flag
 import kotlinx.coroutines.delay
 import java.util.Locale
 
@@ -121,6 +125,16 @@ private fun MicIndicator(vm: ReaderViewModel) {
         }
     }
     val lock = if (online) "" else "🔒"
+    if (state != NoteState.VOICE_HELD && state != NoteState.FINISHING) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(AppIcons.Mic, contentDescription = "Hold the note field to dictate", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (lock.isNotEmpty()) Text(lock, style = MaterialTheme.typography.labelSmall)
+            }
+            levelHint(level)?.let { Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.tertiary) }
+        }
+        return
+    }
     val (text, color) = when (state) {
         NoteState.VOICE_HELD -> {
             val s = ((now - (since ?: now)) / 1000).coerceAtLeast(0)
@@ -131,15 +145,15 @@ private fun MicIndicator(vm: ReaderViewModel) {
     }
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
         Text(text, color = color, style = MaterialTheme.typography.labelLarge)
-        level?.let { l ->
-            val hint = when (l) {
-                VoiceLevel.L1 -> "L1"
-                VoiceLevel.L2 -> "L2 · no clip"
-                VoiceLevel.L3 -> "L3 · later"
-            }
-            Text(hint, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.tertiary)
-        }
+        levelHint(level)?.let { Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.tertiary) }
     }
+}
+
+private fun levelHint(level: VoiceLevel?): String? = when (level) {
+    VoiceLevel.L1 -> "L1"
+    VoiceLevel.L2 -> "L2 · no clip"
+    VoiceLevel.L3 -> "L3 · later"
+    null -> null
 }
 
 @Composable
@@ -154,8 +168,8 @@ private fun ClipList(vm: ReaderViewModel) {
     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
         for (clip in draft.clips) {
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                TextButton(onClick = { player.toggle(clip.id, context.app.annotations.clipFile(clip.annotationId, clip.id)) }) {
-                    Text(if (playing == clip.id) "■" else "▶")
+                IconButton(onClick = { player.toggle(clip.id, context.app.annotations.clipFile(clip.annotationId, clip.id)) }) {
+                    if (playing == clip.id) Icon(AppIcons.Stop, contentDescription = "Stop") else Icon(AppIcons.Play, contentDescription = "Play")
                 }
                 val secs = clip.durationMs / 1000
                 Text(
@@ -165,11 +179,11 @@ private fun ClipList(vm: ReaderViewModel) {
                             "FAILED" -> "  no speech recognised"
                             else -> ""
                         } +
-                        "  ${clip.language.uppercase()}",
+                        "  ${flag(clip.language)}",
                     style = MaterialTheme.typography.labelMedium,
                     modifier = Modifier.weight(1f),
                 )
-                TextButton(onClick = { vm.removeClip(clip.id) }, enabled = state.canSave) { Text("✕") }
+                IconButton(onClick = { vm.removeClip(clip.id) }, enabled = state.canSave) { Icon(AppIcons.Close, contentDescription = "Remove clip") }
             }
             if (clip.transcript.isNotBlank()) {
                 Text(

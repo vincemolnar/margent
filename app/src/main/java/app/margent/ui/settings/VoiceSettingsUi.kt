@@ -70,7 +70,7 @@ fun VoiceSettingsSection(onVoiceCheck: () -> Unit) {
             RadioButton(selected = state.serviceKey == c.key, onClick = null)
             Column(Modifier.padding(start = 8.dp)) {
                 Text(c.label, style = MaterialTheme.typography.bodyMedium)
-                val levels = listOf("en", "hu").mapNotNull { l -> vs.level(c.key, l)?.let { "${l.uppercase()} ${it.name}" } }
+                val levels = listOf("en", "hu").mapNotNull { l -> vs.level(c.key, l)?.let { "${app.margent.ui.flag(l)} ${it.name}" } }
                 if (levels.isNotEmpty()) {
                     Text(levels.joinToString(" · "), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.tertiary)
                 }
@@ -108,7 +108,9 @@ fun VoiceCheckScreen(onBack: () -> Unit) {
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 8.dp)) {
-            TextButton(onClick = onBack) { Text("‹", style = MaterialTheme.typography.headlineSmall) }
+            androidx.compose.material3.IconButton(onClick = onBack) {
+                androidx.compose.material3.Icon(app.margent.ui.AppIcons.Back, contentDescription = "Back")
+            }
             Text("Voice check", style = MaterialTheme.typography.titleLarge)
         }
         Text(
