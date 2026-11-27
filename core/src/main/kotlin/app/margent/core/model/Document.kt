@@ -86,8 +86,11 @@ data class BlockContext(
     val footnote: String? = null,
 )
 
-/** A table row; [cells] keeps empty cells (as empty spans) so that columns stay aligned. */
-class TableRow(val source: Span, val cells: List<Span>, val inlines: List<InlineText> = emptyList())
+/**
+ * A table row; [cells] keeps empty cells (as empty spans) so that columns stay aligned.
+ * [header]: a GFM header row, or an HTML row inside `<thead>` or made of `<th>` cells.
+ */
+class TableRow(val source: Span, val cells: List<Span>, val inlines: List<InlineText> = emptyList(), val header: Boolean = false)
 
 /** A word unit: source span, UTF-16 offsets. */
 data class Word(val start: Int, val end: Int) {

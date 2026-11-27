@@ -33,6 +33,8 @@ sealed class RenderItem {
         val last: Boolean,
         /** Relative column widths, shared by all rows of the table (see [RenderItems.columnWeights]). */
         val columnWeights: List<Float> = emptyList(),
+        /** The table's header row, labelling the cells when a too-wide table is shown as cards; empty if it has none. */
+        val headerCells: List<InlineText> = emptyList(),
     ) : RenderItem()
 
     data class Image(override val blockIndex: Int, val alt: String?, override val source: Span) : RenderItem()
@@ -48,8 +50,12 @@ object RenderItems {
                 BlockKind.PROSE, BlockKind.HEADING, BlockKind.CODE, BlockKind.HTML, BlockKind.MATH -> b.inline?.let { out += RenderItem.Text(i, b, it) }
                 BlockKind.TABLE -> {
                     val weights = columnWeights(b.rows.map { row -> row.inlines.map { it.text.length } })
+                    val header = b.rows.firstOrNull { it.header }?.inlines.orEmpty()
                     b.rows.forEachIndexed { r, row ->
-                        out += RenderItem.TableRow(i, r, r == 0, row.inlines, row.cells, row.source, r == b.rows.lastIndex, weights)
+                        out += RenderItem.TableRow(
+                            i, r, row.header, row.inlines, row.cells, row.source, r == b.rows.lastIndex, weights,
+                            headerCells = header,
+                        )
                     }
                 }
                 BlockKind.IMAGE -> out += RenderItem.Image(i, b.context.alt, b.source)

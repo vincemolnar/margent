@@ -89,6 +89,17 @@ class MathHtmlFootnoteTest {
     }
 
     @Test
+    fun htmlHeaderRowsComeFromTheadOrThOnly() {
+        val bare = blocks("<table>\n<tr><td><strong>A</strong></td><td>B</td></tr>\n<tr><td>1</td><td>2</td></tr>\n</table>\n").single()
+        assertEquals(listOf(false, false), bare.rows.map { it.header })
+        val th = blocks("<table>\n<tr><th>A</th><th>B</th></tr>\n<tr><td>1</td><td>2</td></tr>\n</table>\n").single()
+        assertEquals(listOf(true, false), th.rows.map { it.header })
+        val thead = blocks("<table>\n<thead>\n<tr><td>A</td><td>B</td></tr>\n</thead>\n<tbody>\n<tr><td>1</td><td>2</td></tr>\n</tbody>\n</table>\n").single()
+        assertEquals(listOf(true, false), thead.rows.map { it.header })
+        assertEquals(listOf(true, false), blocks("| A | B |\n|---|---|\n| 1 | 2 |\n").single().rows.map { it.header })
+    }
+
+    @Test
     fun wrapperDivsAreHidden() {
         val bs = blocks("<div class=\"description\">\n\nInside.\n\n</div>\n")
         assertEquals(listOf(BlockKind.PROSE), bs.map { it.kind })

@@ -86,6 +86,17 @@ fun AppearanceSection(settings: ReaderSettings, onChange: ((ReaderSettings) -> R
     Text("Note colour")
     Swatches(settings.noteColor, scheme.tertiary) { c -> onChange { it.copy(noteColor = c) } }
 
+    Text("Wide tables")
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        FilterChip(selected = settings.wideTables == ReaderSettings.WideTables.CARDS, onClick = { onChange { it.copy(wideTables = ReaderSettings.WideTables.CARDS) } }, label = { Text("Cards") })
+        FilterChip(selected = settings.wideTables == ReaderSettings.WideTables.GRID, onClick = { onChange { it.copy(wideTables = ReaderSettings.WideTables.GRID) } }, label = { Text("Grid") })
+    }
+    Text(
+        "A table too wide for the screen: one card per row, or the grid sliding sideways to the selected cell.",
+        style = MaterialTheme.typography.bodySmall,
+        color = scheme.onSurfaceVariant,
+    )
+
     Text("Note sheet buttons")
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
         FilterChip(selected = !settings.sheetButtonsRight, onClick = { onChange { it.copy(sheetButtonsRight = false) } }, label = { Text("Left hand") })

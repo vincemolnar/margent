@@ -30,8 +30,12 @@ data class ReaderSettings(
     val theme: Theme = Theme.SYSTEM,
     /** Note sheet: Cancel / Delete / Save on the right (language on the left), or mirrored. */
     val sheetButtonsRight: Boolean = true,
+    /** How a table too wide for the screen is laid out (SPEC.md → Reading mode → Word mode). */
+    val wideTables: WideTables = WideTables.CARDS,
 ) {
     enum class Theme { SYSTEM, LIGHT, DARK }
+
+    enum class WideTables { CARDS, GRID }
 
     companion object {
         /** Colour choices offered in Settings; 0 means "follow the theme". */
@@ -68,6 +72,7 @@ class SettingsStore(context: Context) {
         noteColor = prefs.getInt("noteColor", 0),
         theme = runCatching { ReaderSettings.Theme.valueOf(prefs.getString("theme", "SYSTEM")!!) }.getOrDefault(ReaderSettings.Theme.SYSTEM),
         sheetButtonsRight = prefs.getBoolean("sheetButtonsRight", true),
+        wideTables = runCatching { ReaderSettings.WideTables.valueOf(prefs.getString("wideTables", "CARDS")!!) }.getOrDefault(ReaderSettings.WideTables.CARDS),
     )
 
     fun update(transform: (ReaderSettings) -> ReaderSettings) {
@@ -85,6 +90,7 @@ class SettingsStore(context: Context) {
             .putInt("noteColor", s.noteColor)
             .putString("theme", s.theme.name)
             .putBoolean("sheetButtonsRight", s.sheetButtonsRight)
+            .putString("wideTables", s.wideTables.name)
             .apply()
         _settings.value = read()
     }

@@ -328,7 +328,7 @@ object MarkdownParser {
                                 "TABLE_SEPARATOR" -> mark(cell)
                             }
                         }
-                        rows += TableRow(Span(c.startOffset, c.endOffset), cells, inlines)
+                        rows += TableRow(Span(c.startOffset, c.endOffset), cells, inlines, header = c.type.name == "HEADER")
                     }
                     "TABLE_SEPARATOR" -> mark(c)
                 }
@@ -360,6 +360,8 @@ object MarkdownParser {
             var cellStart = -1
             var cells = ArrayList<Span>()
             var inlines = ArrayList<InlineText>()
+            var inHead = false
+            var thCells = false
             for (t in TAG.findAll(html)) {
                 val name = t.groupValues[2].lowercase()
                 val closing = t.groupValues[1] == "/"
@@ -368,12 +370,17 @@ object MarkdownParser {
                 if (name == "table") depth += if (closing) -1 else 1
                 if (depth != 1 || name == "table") continue
                 when {
+                    name == "thead" -> inHead = !closing
                     name == "tr" && !closing -> {
                         rowStart = at
                         cells = ArrayList()
                         inlines = ArrayList()
+                        thCells = false
                     }
-                    (name == "td" || name == "th") && !closing -> cellStart = after
+                    (name == "td" || name == "th") && !closing -> {
+                        cellStart = after
+                        if (name == "th") thCells = true
+                    }
                     (name == "td" || name == "th") && closing && cellStart >= 0 -> {
                         val content = trim(Span(cellStart, at))
                         val inline = InlineBuilder(src, defs).apply { html(content.start, content.end) }.build()
@@ -383,7 +390,7 @@ object MarkdownParser {
                         cellStart = -1
                     }
                     name == "tr" && closing && rowStart >= 0 -> {
-                        if (cells.isNotEmpty()) rows += TableRow(Span(rowStart, after), cells, inlines)
+                        if (cells.isNotEmpty()) rows += TableRow(Span(rowStart, after), cells, inlines, header = inHead || thCells)
                         rowStart = -1
                     }
                 }

@@ -130,7 +130,9 @@ This gives every sentence a slice of scroll proportional to its length on that l
 - Past the last word, continue into the next sentence's first word and smoothly scroll so that sentence sits on the focus line; symmetric at the start.
 - Exit: the next vertical drag beyond touch slop returns to sentence mode; the selected sentence becomes the one containing the current word, with no jump.
 - Ignore drags that start inside `WindowInsets.systemGestures` so the back gesture keeps working.
-- Inside a wide table in the rendered view, horizontal drag still steps rows; the table is shown wrapped, never horizontally scrollable.
+- Inside a table in the rendered view, horizontal drag still steps cells; a table is never scrolled sideways by hand. A table counts as **too wide** when its columns cannot sit side by side without breaking a word (each column needs its longest word plus cell padding). A table that fits is a wrapped grid. A too-wide table is laid out by Settings → Appearance → Wide tables:
+  - **Cards** (default): one card per row; the first cell is the card's title, and each other non-empty cell is a line "column header: value". The header row is a card listing the column names. Units are unchanged (row = sentence, cell = word).
+  - **Grid that follows the selection**: the grid at its natural width, first column pinned; it starts at the first columns and pans sideways by itself (animated) whenever the selected cell is out of view, all rows of the table together.
 
 **Taps.**
 
@@ -505,6 +507,7 @@ Answered on 26 Nov 2026; the sections above already reflect them.
 | Annotation storage | App database + export; no sidecar files |
 | Import | Supported in v1, with merge and re-anchoring |
 | Math, HTML, footnotes | Rendered as styled text, no TeX engine (27 Nov 2026) |
+| Tables too wide for the screen | Cards per row or a grid that follows the selection, chosen in a setting; cards by default (27 Nov 2026) |
 | Figures | Later, as SVG, including a zip with the `.md` and its SVGs; no TikZ on the device (27 Nov 2026) |
 
 ## Sources

@@ -169,8 +169,8 @@ fun ReaderScreen(
             is ReaderState.Ready -> UnitReader(
                 vm = vm,
                 doc = s.doc,
-                adapter = remember(s.doc, rendered, settings.rawMonospace) {
-                    if (rendered && s.doc.document != null) RenderedAdapter(s.doc) else RawAdapter(s.doc, settings.rawMonospace)
+                adapter = remember(s.doc, rendered, settings.rawMonospace, settings.wideTables) {
+                    if (rendered && s.doc.document != null) RenderedAdapter(s.doc, settings.wideTables) else RawAdapter(s.doc, settings.rawMonospace)
                 },
                 settings = settings,
                 annotations = annotations,
