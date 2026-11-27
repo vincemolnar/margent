@@ -70,7 +70,8 @@ fun VoiceSettingsSection(onVoiceCheck: () -> Unit) {
             RadioButton(selected = state.serviceKey == c.key, onClick = null)
             Column(Modifier.padding(start = 8.dp)) {
                 Text(c.label, style = MaterialTheme.typography.bodyMedium)
-                val levels = listOf("en", "hu").mapNotNull { l -> vs.level(c.key, l)?.let { "${app.margent.ui.flag(l)} ${it.name}" } }
+                val levels = state.levels.filterKeys { it.startsWith(c.key + "|") }.toSortedMap()
+                    .map { (k, level) -> "${app.margent.ui.flag(k.substringAfter('|'))} ${level.name}" }
                 if (levels.isNotEmpty()) {
                     Text(levels.joinToString(" · "), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.tertiary)
                 }
@@ -79,7 +80,7 @@ fun VoiceSettingsSection(onVoiceCheck: () -> Unit) {
     }
     Toggle("Keep the audio of voice notes", state.keepAudio) { v -> vs.update { it.copy(keepAudio = v) } }
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-        Toggle("Experimental: switch between English and Hungarian within a note", state.languageSwitch) { v ->
+        Toggle("Experimental: switch between the note's and the document's language within a note", state.languageSwitch) { v ->
             vs.update { it.copy(languageSwitch = v) }
         }
     }
@@ -87,9 +88,9 @@ fun VoiceSettingsSection(onVoiceCheck: () -> Unit) {
 }
 
 /**
- * Settings → Voice check (SPEC.md → Degradation ladder): the support queries for en-US and
- * hu-HU against every installed service, and a 5-second test dictation per language that
- * detects and stores the level.
+ * Settings → Voice check (SPEC.md → Degradation ladder): for a chosen language, the support
+ * query against every installed service, and a 5-second test dictation that detects and
+ * stores the level.
  */
 @Composable
 fun VoiceCheckScreen(onBack: () -> Unit) {
@@ -97,6 +98,8 @@ fun VoiceCheckScreen(onBack: () -> Unit) {
     val scope = rememberCoroutineScope()
     val lines = remember { mutableStateListOf<String>() }
     var busy by remember { mutableStateOf<String?>(null) }
+    var lang by remember { mutableStateOf("en-US") }
+    var picking by remember { mutableStateOf(false) }
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
 
     fun log(s: String) {
@@ -117,31 +120,42 @@ fun VoiceCheckScreen(onBack: () -> Unit) {
             "On-device recognition available: ${SpeechRecognizer.isOnDeviceRecognitionAvailable(context)}",
             style = MaterialTheme.typography.bodyMedium,
         )
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("Language", style = MaterialTheme.typography.bodyMedium)
+            androidx.compose.foundation.layout.Box {
+                TextButton(onClick = { picking = true }) {
+                    Text("${app.margent.ui.flag(lang)} ${app.margent.core.lang.Languages.englishName(lang)}")
+                }
+                app.margent.ui.LanguageMenu(
+                    expanded = picking,
+                    onDismiss = { picking = false },
+                    current = lang,
+                    onPick = { picked ->
+                        picking = false
+                        if (picked != null) lang = picked
+                    },
+                )
+            }
+        }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Button(enabled = busy == null, onClick = {
                 scope.launch {
                     busy = "Checking support…"
-                    for (c in RecognizerChoice.installed(context)) {
-                        for (lang in listOf("en", "hu")) log(checkSupport(context, c, lang))
-                    }
+                    for (c in RecognizerChoice.installed(context)) log(checkSupport(context, c, lang))
                     busy = null
                 }
             }) { Text("Check support") }
-        }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            for (lang in listOf("en", "hu")) {
-                OutlinedButton(enabled = busy == null, onClick = {
-                    if (context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
-                        permission.launch(Manifest.permission.RECORD_AUDIO)
-                        return@OutlinedButton
-                    }
-                    scope.launch {
-                        busy = "Speak ${if (lang == "hu") "Hungarian" else "English"} for 5 seconds…"
-                        log(testDictation(context, lang, scope))
-                        busy = null
-                    }
-                }) { Text("Test ${lang.uppercase()} (5 s)") }
-            }
+            OutlinedButton(enabled = busy == null, onClick = {
+                if (context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+                    permission.launch(Manifest.permission.RECORD_AUDIO)
+                    return@OutlinedButton
+                }
+                scope.launch {
+                    busy = "Speak ${app.margent.core.lang.Languages.englishName(lang)} for 5 seconds…"
+                    log(testDictation(context, lang, scope))
+                    busy = null
+                }
+            }) { Text("Test dictation (5 s)") }
         }
         busy?.let { Text(it, color = MaterialTheme.colorScheme.tertiary) }
         for (l in lines) Text(l, style = MaterialTheme.typography.bodySmall)
@@ -208,6 +222,7 @@ private suspend fun testDictation(context: android.content.Context, lang: String
         keepAudio = true,
         knownLevel = null,
         languageSwitch = false,
+        switchLanguages = emptyList(),
         clipFile = file,
         scope = scope,
         onPartial = {},

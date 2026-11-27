@@ -55,9 +55,3 @@ object AppIcons {
     val Play = icon("Play", "M8,5v14l11,-7z")
     val Stop = icon("Stop", "M6,6h12v12H6z")
 }
-
-/** Language chips show flags (SPEC.md → Language): English 🇺🇸, Hungarian 🇭🇺. */
-fun flag(language: String): String = when (language.lowercase().take(2)) {
-    "hu" -> "🇭🇺"
-    else -> "🇺🇸"
-}

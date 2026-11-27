@@ -40,7 +40,7 @@ class VoiceSettings(private val context: Context) {
         val serviceKey: String = RecognizerChoice.DEFAULT,
         /** Keep the audio clip of every take (SPEC.md: default on). */
         val keepAudio: Boolean = true,
-        /** API 34+: EXTRA_ENABLE_LANGUAGE_SWITCH between en-US and hu-HU (experimental). */
+        /** API 34+: EXTRA_ENABLE_LANGUAGE_SWITCH between the note's and the document's language (experimental). */
         val languageSwitch: Boolean = false,
         val levels: Map<String, VoiceLevel> = emptyMap(),
     )
@@ -76,5 +76,13 @@ class VoiceSettings(private val context: Context) {
     }
 }
 
-/** BCP 47 tag for the recognizer from the note's language chip. */
-fun recognizerLanguage(language: String): String = if (language == "hu") "hu-HU" else "en-US"
+/**
+ * BCP 47 tag for the recognizer from a note's language: a tag with a region as is ("de-AT"),
+ * a bare language with its most likely region ("hu" → "hu-HU", "en" → "en-US").
+ */
+fun recognizerLanguage(language: String): String {
+    val locale = android.icu.util.ULocale.forLanguageTag(language.replace('_', '-'))
+    if (locale.country.isNotEmpty()) return locale.toLanguageTag()
+    val region = android.icu.util.ULocale.addLikelySubtags(locale).country
+    return if (region.isEmpty()) locale.toLanguageTag() else "${locale.language}-$region"
+}

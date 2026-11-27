@@ -48,12 +48,14 @@ class TakeResult(
 class VoiceTake(
     private val context: Context,
     private val choice: RecognizerChoice,
-    /** "en" or "hu". */
+    /** The note's language, a BCP 47 tag ("de-DE"; older notes: "en", "hu"). */
     private val language: String,
     private val onlineAllowed: Boolean,
     private val keepAudio: Boolean,
     private val knownLevel: VoiceLevel?,
     private val languageSwitch: Boolean,
+    /** With [languageSwitch]: the languages the recognizer may switch between (note's first). */
+    private val switchLanguages: List<String>,
     private val clipFile: File,
     private val scope: CoroutineScope,
     private val onPartial: (String) -> Unit,
@@ -186,7 +188,10 @@ class VoiceTake(
             if (!onlineAllowed) putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
             if (languageSwitch && Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
                 putExtra(RecognizerIntent.EXTRA_ENABLE_LANGUAGE_SWITCH, RecognizerIntent.LANGUAGE_SWITCH_BALANCED)
-                putStringArrayListExtra(RecognizerIntent.EXTRA_LANGUAGE_SWITCH_ALLOWED_LANGUAGES, arrayListOf("en-US", "hu-HU"))
+                putStringArrayListExtra(
+                    RecognizerIntent.EXTRA_LANGUAGE_SWITCH_ALLOWED_LANGUAGES,
+                    ArrayList((listOf(language) + switchLanguages).map(::recognizerLanguage).distinct()),
+                )
             }
         }
         val cap = capture

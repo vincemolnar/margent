@@ -137,6 +137,26 @@ class SegmentationTest {
         assertEquals(listOf("Apples, pears etc.", "Then stop."), sentences("Apples, pears etc. Then stop.", "en"))
     }
 
+    @Test
+    fun germanAbbreviationsAndDates() {
+        assertEquals(
+            listOf("Das ist z. B. ein Test.", "Dr. Müller kam am 3. Oktober.", "Vgl. Abb. 3 und Nr. 5 hier.", "Ende."),
+            sentences("Das ist z. B. ein Test. Dr. Müller kam am 3. Oktober. Vgl. Abb. 3 und Nr. 5 hier. Ende.", "de"),
+        )
+        assertEquals(listOf("Äpfel, Birnen usw.", "Dann Schluss."), sentences("Äpfel, Birnen usw. Dann Schluss.", "de-AT"))
+        assertEquals(listOf("Das gilt u. U. auch hier."), sentences("Das gilt u. U. auch hier.", "de-CH"))
+    }
+
+    @Test
+    fun abbreviationsFollowTheDocumentLanguage() {
+        // Hungarian "Kft." is not an abbreviation in an English document; English ones apply everywhere.
+        assertEquals(listOf("We met at Kft.", "Then left."), sentences("We met at Kft. Then left.", "en"))
+        assertEquals(listOf("Lásd Fig. 2 alább."), sentences("Lásd Fig. 2 alább.", "hu-HU"))
+        // The German date rule is German only.
+        assertEquals(listOf("Er kam am 3. Oktober."), sentences("Er kam am 3. Oktober.", "de"))
+        assertEquals(listOf("Er kam am 3.", "Oktober."), sentences("Er kam am 3. Oktober.", "fr"))
+    }
+
     // ── Element table ──
 
     @Test

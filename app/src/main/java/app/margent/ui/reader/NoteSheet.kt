@@ -1,6 +1,7 @@
 package app.margent.ui.reader
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -9,7 +10,7 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.FilterChip
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
@@ -40,6 +41,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import app.margent.core.note.NoteState
 import app.margent.ui.AppIcons
+import app.margent.ui.LanguageMenu
 import app.margent.ui.flag
 
 /**
@@ -142,12 +144,20 @@ fun NoteSheet(
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 val languages: @Composable () -> Unit = {
-                    for (lang in listOf("en", "hu")) {
-                        FilterChip(
-                            selected = draft.language == lang,
-                            onClick = { onLanguage(lang) },
-                            label = { Text(flag(lang), style = MaterialTheme.typography.titleMedium) },
-                            enabled = state.canSave,
+                    // The note's language (dictation): one flag opening the language dropdown.
+                    Box {
+                        var open by remember { mutableStateOf(false) }
+                        TextButton(onClick = { open = true }, enabled = state.canSave) {
+                            Text(flag(draft.language), style = MaterialTheme.typography.titleMedium)
+                        }
+                        LanguageMenu(
+                            expanded = open,
+                            onDismiss = { open = false },
+                            current = draft.language,
+                            onPick = { picked ->
+                                open = false
+                                picked?.let(onLanguage)
+                            },
                         )
                     }
                     voiceSlot()

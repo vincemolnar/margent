@@ -28,7 +28,7 @@ The concept holds up; these nine changes fix gaps that would bite in daily use.
 3. **Keep audio and transcript, not either/or.** Recognition will mangle technical terms and Hungarian suffixes. The audio is ground truth and costs about 0.25 MB per minute at 32 kbps mono AAC. Default on, switchable off.
 4. **A tap that stops a fling is not a note tap.** Otherwise every attempt to stop scrolling opens the keyboard.
 5. **Release waits for the final result.** On finger release, call `stopListening()` and keep the sheet in a "finishing…" state for up to 2 s until the final transcript lands; Save is disabled until then.
-6. **Language chip per note (EN / HU).** Default from the document's detected language, then last used. Android 14's automatic language switch is an experiment flag, not a dependency.
+6. **Language per note, from a dropdown of the major languages** (see Language below; originally EN / HU). Default from the document's detected language, then last used. Android 14's automatic language switch is an experiment flag, not a dependency.
 7. **One note per span, overlaps allowed.** A sentence note and a word note inside it may coexist. Tap opens the note for the exact currently selected unit. (Your spec said "sentence or line"; "line" meant word.)
 8. **Code blocks and tables are units too.** A code block is one sentence with one word per line. A table row is a sentence and each cell a word (decided 27 Nov 2026, replacing the earlier "small table = one sentence" rule).
 9. **Export as a W3C Web Annotation subset.** Its quote + position selectors are exactly the robust anchoring this app needs anyway, and the result is readable by existing tooling. Include a snapshot of the document in the zip: offsets are meaningless without the text they point into.
@@ -43,7 +43,7 @@ Kotlin + Jetpack Compose, minSdk 33 (Android 13), single-activity app, no networ
 | Markdown parser | `org.jetbrains:markdown` (GFM flavour) | Start/end source offsets on every AST node, tables included. Fallback: commonmark-java with `IncludeSourceSpans.BLOCKS_AND_INLINES`. |
 | Rendering | Own renderer: `LazyColumn` of blocks, each a `BasicText` with an `AnnotatedString` | Keeps an exact rendered-to-source offset map. No Markwon, no WebView. |
 | Images | Coil 3 | Relative paths resolved against the document's folder when a tree URI is granted; otherwise placeholder. |
-| Segmentation | `android.icu.text.BreakIterator` (sentence + word) + post-pass rules | Built in, locale-aware for `en` and `hu`. |
+| Segmentation | `android.icu.text.BreakIterator` (sentence + word) + post-pass rules | Built in, locale-aware for any language; post-pass rules for `en`, `hu`, and `de`. |
 | Persistence | Room | Documents, annotations, clips. |
 | File access | Storage Access Framework, persistable URI permissions; `ACTION_VIEW` / `ACTION_SEND` intent filters for `text/markdown`, `text/plain` | Open from Files, Drive, Obsidian etc.; write back in edit mode. |
 | Speech | `SpeechRecognizer` (on-device preferred), audio injected via `EXTRA_AUDIO_SOURCE` | Free; live partial results. |
@@ -93,12 +93,12 @@ Plain `.txt`: paragraphs split on blank lines, then ICU sentences and words.
 
 **Sentence post-pass (required, ICU alone gets these wrong):**
 
-- Hungarian ordinals: a digit run followed by `.` is not a sentence end when the next word starts lowercase or is a month name: `2026. november 26.`, `a 3. fejezetben`.
-- Abbreviation lists, case-insensitive, extensible in settings. English: e.g., i.e., etc., vs., cf., Fig., Eq., Sec., Dr., Mr., Ms., No. Hungarian: pl., stb., ill., kb., ún., ld., vö., dr., Kft., Zrt., Bt., u., sz., ford., szerk. Exception: "etc." and "stb." often end a sentence, so after them a break is kept when the next word starts with a capital ("…körte stb. A Kft. is." is two sentences). "No." counts as an abbreviation only before a number ("No. 5"); otherwise it is the answer "No." and ends a sentence.
+- Ordinals (Hungarian and German documents): a digit run followed by `.` is not a sentence end when the next word starts lowercase or is a month name of that language: `2026. november 26.`, `a 3. fejezetben`, `am 3. Oktober`.
+- Abbreviation lists, case-insensitive, extensible in settings. The English list applies to every document (citations and figure references appear in any language); the others only to documents in their language. English: e.g., i.e., etc., vs., cf., Fig., Eq., Sec., Dr., Mr., Ms., No. Hungarian: pl., stb., ill., kb., ún., ld., vö., dr., Kft., Zrt., Bt., u., sz., ford., szerk. German: z. B., d. h., u. a., u. U., z. T., usw., bzw., ca., vgl., evtl., ggf., inkl., bspw., sog., Nr., S., Abb., Tab., Kap., Bd., Hrsg., Jh., Mio., Mrd., St., Str., Hr., Fr., Prof., Dr., Dipl., Ing., and a few more (`z.` and `u.` alone, because ICU breaks after them before a capital). ICU's own abbreviation data (`ss=standard`) is not used: for German it joins real sentences. Exception: "etc.", "stb.", and "usw." often end a sentence, so after them a break is kept when the next word starts with a capital ("…körte stb. A Kft. is." is two sentences). "No." counts as an abbreviation only before a number ("No. 5"); otherwise it is the answer "No." and ends a sentence.
 - Word units map tightly to source: a word never includes surrounding markup (`**`, backticks, link syntax), while a sentence does. Backslash escapes belong to the escaped character. A number and its suffix joined by `%-` or `°-` ("30%-kal") is one word, like hyphenated compounds.
 - No break inside inline code, links, inline math, URLs, decimals or version strings (`v2.0`, `3.14`).
 - A Markdown hard line break does not end a sentence; a blank line or block boundary always does.
-- Sentence segmentation locale: per document, from a language guess (share of `őű` and other Hungarian-specific letters over a threshold), overridable in the top bar.
+- Sentence segmentation locale: per document, from a language guess, overridable in the top bar (see Language under Speech recognition): Android's on-device language detector (`TextClassifier.detectLanguage`, no network) on a sample of the prose (code and math removed), accepted at confidence 0.5 or more; otherwise the letter heuristic (share of `őű` and other Hungarian-specific letters over a threshold → Hungarian, else English).
 
 Segmentation and render-model building run off the main thread; target a 1 MB source in under 500 ms on a mid-range phone.
 
@@ -151,7 +151,7 @@ This gives every sentence a slice of scroll proportional to its length on that l
 
 The tints above are multiplied by Settings → Highlight strength (1–4×, default 2×: the base values proved too faint on the phone), capped at 85 %. Settings → Appearance also sets the selection and note colours (theme colours by default), the theme (system, light, dark) and the reading text size (80–160 %, reading text only). Highlight changes cross-fade over 120 ms. Haptics: a light segment tick per word step; none on sentence change by default.
 
-**Chrome.** A top bar of icons (back, file name, Edit, Rendered/Raw switch showing the view a tap switches to, the document language as a flag marked "auto" when guessed, overflow: Notes list, Share review, Export, Import, Settings, Document info) that hides on scroll and returns on a short upward scroll. The Notes list shows all annotations in document order; tapping one scrolls its unit to the focus line and selects it.
+**Chrome.** A top bar of icons (back, file name, Edit, Rendered/Raw switch showing the view a tap switches to, the document language as a flag marked "auto" when guessed, opening the language dropdown with "Auto" first, overflow: Notes list, Share review, Export, Import, Settings, Document info) that hides on scroll and returns on a short upward scroll. The Notes list shows all annotations in document order; tapping one scrolls its unit to the focus line and selects it.
 
 ## Note mode
 
@@ -162,7 +162,7 @@ Note mode freezes the selection and turns scrolling into plain viewing; Save or 
 - An excerpt of the target unit (first 80 characters, one line, quiet text), with the unit kind (Sentence / Word / Table / Image).
 - The note text field, 1–6 lines, scrolling beyond that. Partial voice results appear inline in a quieter colour until finalised.
 - Clip list, if any: play/pause, duration, delete; the clip's transcript shown beneath it in small text.
-- A row with the language chips as flags (🇺🇸 / 🇭🇺), a mic state indicator, and Cancel / Delete / Save as icons (✕, bin, ✓; Delete only for an existing note). For left- or right-hand use, swiping that row towards a side moves the buttons there (Save nearest the edge) and the flags to the other side; Settings → Appearance has the same choice.
+- A row with the note's language as a flag (opening the language dropdown), a mic state indicator, and Cancel / Delete / Save as icons (✕, bin, ✓; Delete only for an existing note). For left- or right-hand use, swiping that row towards a side moves the buttons there (Save nearest the edge) and the flags to the other side; Settings → Appearance has the same choice.
 
 **Behaviour:**
 
@@ -205,7 +205,7 @@ Primary path: the app captures the microphone itself and pipes the same audio to
 
 1. Long press → request `RECORD_AUDIO` on first use → start `AudioRecord` (source `VOICE_RECOGNITION`, 16 kHz, mono, PCM 16-bit).
 2. A capture coroutine tees each buffer to (a) a `MediaCodec` AAC encoder → `MediaMuxer` `.m4a` at 32 kbps, and (b) the write end of `ParcelFileDescriptor.createPipe()`.
-3. Start the recognizer with `EXTRA_AUDIO_SOURCE` = the pipe's read end, plus `EXTRA_AUDIO_SOURCE_CHANNEL_COUNT`, `_ENCODING`, `_SAMPLING_RATE`, `EXTRA_LANGUAGE` (`en-US` or `hu-HU`), `EXTRA_PARTIAL_RESULTS = true`, `EXTRA_LANGUAGE_MODEL = FREE_FORM`.
+3. Start the recognizer with `EXTRA_AUDIO_SOURCE` = the pipe's read end, plus `EXTRA_AUDIO_SOURCE_CHANNEL_COUNT`, `_ENCODING`, `_SAMPLING_RATE`, `EXTRA_LANGUAGE` (the note's language tag, e.g. `de-DE`), `EXTRA_PARTIAL_RESULTS = true`, `EXTRA_LANGUAGE_MODEL = FREE_FORM`.
 4. Request `EXTRA_SEGMENTED_SESSION = EXTRA_AUDIO_SOURCE` so the recognizer does not end on silence while the finger is held; consume `onSegmentResults`, finish on `onEndOfSegmentedSession`. If the recognizer does not support segmented sessions, restart a new session on `onResults` while still held, appending text; the audio file stays continuous. Restart after a short delay, or by calling `startListening` again on the same recognizer: in M0, destroying the recognizer and creating a new one at once failed with `ERROR_SERVER_DISCONNECTED` about 20 ms later.
 5. Release → close the pipe's write end, `stopListening()`, wait up to 2 s for final results, finalise the `.m4a`, attach clip + transcript to the draft.
 
@@ -226,9 +226,9 @@ Primary path: the app captures the microphone itself and pipes the same audio to
 
 During a take, L2 is acted on at once: the app stops its own capture, discards the clip, and restarts the recognizer without `EXTRA_AUDIO_SOURCE` so that it owns the mic; the level is remembered per service and language, so the next take starts directly at L2. A recognizer error that arrives before any text and means "not now" (language not supported or unavailable, network or server errors) turns the take into L3: recording continues and the transcript is left pending. A take the recognizer heard but returned no text for is kept with `transcriptStatus = FAILED` ("no speech recognised"), not PENDING, so deferred transcription does not retry silence.
 
-The app stores the detected level per language and shows it in Settings → Voice check, a screen that runs the support queries for `en-US` and `hu-HU` and offers a 5-second test dictation. L2 is detected when the pipe is never read within 1 s of `onReadyForSpeech`.
+The app stores the detected level per language and shows it in Settings → Voice check, a screen that picks a language from the dropdown, runs the support query for it against every installed service, and offers a 5-second test dictation. L2 is detected when the pipe is never read within 1 s of `onReadyForSpeech`.
 
-**Language.** The EN/HU chip sets `EXTRA_LANGUAGE`. Default = document language, then last used per document. On API 34+, an experimental setting enables `EXTRA_ENABLE_LANGUAGE_SWITCH` with allowed languages `[en-US, hu-HU]` for mixed-language notes.
+**Language.** Documents, notes, and dictation support the major languages (decided 27 Nov 2026; the app's interface stays English). Languages are BCP 47 tags (`de-AT`); older bare values (`en`, `hu`) are read as the first listed tag of that language, and the recognizer gets a bare language with its most likely region (`hu` → `hu-HU`). The dropdown (top bar, note sheet, Voice check) lists, by English name with the flag of the tag's region and the language's own name: English (US, UK), German (Germany, Austria, Switzerland), French (France, Canada), Spanish (Spain, Mexico), Portuguese (Brazil, Portugal), Italian, Dutch, Polish, Russian, Turkish, Hungarian, Chinese, Japanese, Korean, Hindi, Indonesian, Thai, and Vietnamese: the languages of Google's on-device recognizer on the target phone, plus Hungarian and Dutch. A detected or imported language outside the list is shown too. The note's language sets `EXTRA_LANGUAGE`. Default = document language, then last used per document. On API 34+, an experimental setting enables `EXTRA_ENABLE_LANGUAGE_SWITCH` with the note's and the document's languages as allowed languages, for mixed-language notes. A language the recognizer cannot do falls back to L3 (clip saved, transcript pending), as for any unavailable recognizer.
 
 **Per-document online switch.** Document menu → "Allow online speech recognition", default on; it is stored on the document row (`allowOnlineStt`). When off, the mic in the note sheet shows a lock badge and audio never leaves the device: on-device recognition, or a pending transcript.
 
@@ -506,6 +506,7 @@ Answered on 26 Nov 2026; the sections above already reflect them.
 | Tables | Row = sentence, cell = word, always (27 Nov 2026; first decided as adaptive by size) |
 | Annotation storage | App database + export; no sidecar files |
 | Import | Supported in v1, with merge and re-anchoring |
+| Languages | The major languages for documents, notes, and dictation, from a dropdown; the interface stays English (27 Nov 2026) |
 | Math, HTML, footnotes | Rendered as styled text, no TeX engine (27 Nov 2026) |
 | Tables too wide for the screen | Cards per row or a grid that follows the selection, chosen in a setting; cards by default (27 Nov 2026) |
 | Figures | Later, as SVG, including a zip with the `.md` and its SVGs; no TikZ on the device (27 Nov 2026) |

@@ -31,7 +31,7 @@ data class DocumentEntity(
     val displayName: String,
     val contentSha256: String,
     val lastOpenedAt: Long,
-    /** "en" or "hu"; null = guess from the text. */
+    /** A BCP 47 tag ("de-DE"; older rows: "en", "hu"); null = guess from the text. */
     val languageOverride: String? = null,
     @ColumnInfo(defaultValue = "1") val allowOnlineStt: Boolean = true,
     val localPath: String? = null,

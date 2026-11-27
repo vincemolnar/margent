@@ -86,6 +86,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import app.margent.settings.ReaderSettings
 import app.margent.ui.AppIcons
+import app.margent.ui.LanguageMenu
 import app.margent.ui.flag
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
@@ -319,20 +320,25 @@ private fun TopBar(
                     }
                 }
             }
-            // Language: Auto (guess) → English → Hungarian → Auto; a guessed language is marked "auto".
-            TextButton(onClick = {
-                onLanguage(
-                    when (language) {
-                        null -> "en"
-                        "en" -> "hu"
-                        else -> null
+            // Language (SPEC.md → Language): a dropdown; a guessed language is marked "auto".
+            Box {
+                var languages by remember { mutableStateOf(false) }
+                TextButton(onClick = { languages = true }) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text(flag(language ?: detected ?: "en"), style = MaterialTheme.typography.titleMedium)
+                        if (language == null) Text("auto", style = MaterialTheme.typography.labelSmall)
+                    }
+                }
+                LanguageMenu(
+                    expanded = languages,
+                    onDismiss = { languages = false },
+                    current = language,
+                    autoLabel = "Auto (guess from the text)",
+                    onPick = {
+                        languages = false
+                        onLanguage(it)
                     },
                 )
-            }) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text(flag(language ?: detected ?: "en"), style = MaterialTheme.typography.titleMedium)
-                    if (language == null) Text("auto", style = MaterialTheme.typography.labelSmall)
-                }
             }
             Box {
                 IconButton(onClick = { menu = true }) { Icon(AppIcons.More, contentDescription = "More") }
@@ -357,7 +363,7 @@ private fun InfoDialog(doc: LoadedDocument, notes: Int, onDismiss: () -> Unit) {
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text("${doc.source.length} characters · ${doc.sentences.size} sentences · $words words · $notes notes")
-                Text("Language: ${doc.language}${if (doc.entity.languageOverride == null) " (guessed)" else " (set by you)"}")
+                Text("Language: ${flag(doc.language)} ${app.margent.core.lang.Languages.englishName(doc.language)}${if (doc.entity.languageOverride == null) " (guessed)" else " (set by you)"}")
                 Text("Segmentation: ${doc.buildMs} ms")
                 Text(
                     if (doc.entity.localPath != null) "Stored as a copy in the app" else "Opened from its original location",

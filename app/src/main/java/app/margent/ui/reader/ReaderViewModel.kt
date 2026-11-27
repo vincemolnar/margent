@@ -2,6 +2,7 @@ package app.margent.ui.reader
 
 import android.app.Application
 import android.os.SystemClock
+import app.margent.lang.LanguageDetector
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
@@ -128,7 +129,9 @@ class ReaderViewModel(app: Application, private val documentId: Long) : AndroidV
                     val doc = if (tooLarge) {
                         null
                     } else {
-                        DocumentBuilder(container.segmenter, SentenceRules(extra)).build(opened.text, opened.isMarkdown, override)
+                        // SPEC.md → Language: the reader's choice, else Android's on-device detector.
+                        val language = override ?: LanguageDetector.guess(getApplication(), opened.text)
+                        DocumentBuilder(container.segmenter, SentenceRules(extra)).build(opened.text, opened.isMarkdown, language)
                     }
                     LoadedDocument(
                         entity = opened.entity.copy(languageOverride = override),
@@ -417,6 +420,7 @@ class ReaderViewModel(app: Application, private val documentId: Long) : AndroidV
             keepAudio = vs.state.value.keepAudio,
             knownLevel = vs.level(choice.key, lang),
             languageSwitch = vs.state.value.languageSwitch,
+            switchLanguages = listOfNotNull((_state.value as? ReaderState.Ready)?.doc?.language),
             clipFile = file,
             scope = viewModelScope,
             onPartial = { p -> updateDraft { it.copy(partial = p) } },
