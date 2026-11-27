@@ -156,12 +156,13 @@ class SegmentationTest {
     }
 
     @Test
-    fun smallTableIsOneSentenceWithRowWords() {
+    fun smallTableGoesRowByRowWithCellWordsToo() {
         val src = "| A | B |\n|---|---|\n| 1 | 2 |\n| 3 | 4 |\n"
         val d = doc(src)
-        assertEquals(1, d.sentences.size)
-        assertEquals(Sentence.Kind.TABLE, d.sentences[0].kind)
-        assertEquals(listOf("| A | B |", "| 1 | 2 |", "| 3 | 4 |"), d.sentences[0].words.map { src.substring(it.start, it.end) })
+        assertEquals(3, d.sentences.size, "header + 2 rows")
+        assertEquals(Sentence.Kind.TABLE_ROW, d.sentences[0].kind)
+        assertEquals(listOf("| A | B |", "| 1 | 2 |", "| 3 | 4 |"), d.sentences.map { src.substring(it.start, it.end) })
+        assertEquals(listOf("1", "2"), d.sentences[1].words.map { src.substring(it.start, it.end) })
     }
 
     @Test

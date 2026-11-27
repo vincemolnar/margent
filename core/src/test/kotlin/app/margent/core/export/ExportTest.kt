@@ -166,12 +166,12 @@ class ReviewTest {
     @Test
     fun blockNotesVoiceAndDetached() {
         val doc = builder.build(src, true, "en")
-        val table = doc.sentences.first { it.kind == app.margent.core.model.Sentence.Kind.TABLE }
+        val table = doc.sentences.first { it.kind == app.margent.core.model.Sentence.Kind.TABLE_ROW }
         val t = Annotation("00000000-0000-0000-0000-000000000003", AnnotationTarget.of(src, UnitKind.SENTENCE, table.start, table.end), "Add totals.", "en", AnchorStatus.ANCHORED, 0, 0)
         val v = ann(src, "Support stays on call.", "", id = "00000000-0000-0000-0000-000000000004")
         val d = ann(src, "The rollout starts in March.", "Gone.", id = "00000000-0000-0000-0000-000000000005").copy(status = AnchorStatus.ORPHANED)
         val out = Review.annotated(doc, "plan.md", "t", listOf(t, v, d), mapOf(v.id to Review.Voice(transcribed = false, pending = true)), null)
-        assertTrue("## Notes on blocks\n\n- Table, lines 3–5, starting “| A | B |”: Add totals." in out, out)
+        assertTrue("## Notes on blocks\n\n- Table, line 3, starting “| A | B |”: Add totals." in out, out)
         assertTrue("{==Support stays on call.==}{>>(voice note, not transcribed; audio in the bundle)<<}" in out, out)
         assertTrue("## Detached notes\n\n- “The rollout starts in March.”: Gone." in out, out)
         assertFalse("{==| A" in out, "no inline markup inside a table")

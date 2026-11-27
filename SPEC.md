@@ -30,7 +30,7 @@ The concept holds up; these nine changes fix gaps that would bite in daily use.
 5. **Release waits for the final result.** On finger release, call `stopListening()` and keep the sheet in a "finishing…" state for up to 2 s until the final transcript lands; Save is disabled until then.
 6. **Language chip per note (EN / HU).** Default from the document's detected language, then last used. Android 14's automatic language switch is an experiment flag, not a dependency.
 7. **One note per span, overlaps allowed.** A sentence note and a word note inside it may coexist. Tap opens the note for the exact currently selected unit. (Your spec said "sentence or line"; "line" meant word.)
-8. **Code blocks behave like tables.** Block = sentence, line = word, matching the small-table rule (table = sentence, row = word). Tables over 8 rows switch to row = sentence, cell = word, so a large table is not one long jump.
+8. **Code blocks and tables are units too.** A code block is one sentence with one word per line. A table row is a sentence and each cell a word (decided 27 Nov 2026, replacing the earlier "small table = one sentence" rule).
 9. **Export as a W3C Web Annotation subset.** Its quote + position selectors are exactly the robust anchoring this app needs anyway, and the result is readable by existing tooling. Include a snapshot of the document in the zip: offsets are meaningless without the text they point into.
 
 ## Platform and stack
@@ -76,7 +76,7 @@ Units are computed once, in source coordinates, from the AST; both the rendered 
 | Paragraph, list item, blockquote | ICU sentences within the block | ICU words |
 | Heading | Whole heading | ICU words |
 | Fenced / indented code block | Whole block | One per line |
-| Table (GFM) | Up to 8 rows: whole table. Larger: each row | Up to 8 rows: one per row, header included. Larger: one per cell |
+| Table (GFM, and HTML `<table>`) | Each row, header included | One per cell |
 | Block image (image alone in its paragraph) | The image | None |
 | Inline image, inline code span, autolink, inline math | Part of its sentence | One word each |
 | Link | Part of its sentence | Words of the link text |
@@ -157,7 +157,7 @@ Note mode freezes the selection and turns scrolling into plain viewing; Save or 
 - An excerpt of the target unit (first 80 characters, one line, quiet text), with the unit kind (Sentence / Word / Table / Image).
 - The note text field, 1–6 lines, scrolling beyond that. Partial voice results appear inline in a quieter colour until finalised.
 - Clip list, if any: play/pause, duration, delete; the clip's transcript shown beneath it in small text.
-- A row with the language chips as flags (🇬🇧 / 🇭🇺), a mic state indicator, and Cancel / Delete / Save as icons (✕, bin, ✓; Delete only for an existing note). For left- or right-hand use, swiping that row towards a side moves the buttons there (Save nearest the edge) and the flags to the other side; Settings → Appearance has the same choice.
+- A row with the language chips as flags (🇺🇸 / 🇭🇺), a mic state indicator, and Cancel / Delete / Save as icons (✕, bin, ✓; Delete only for an existing note). For left- or right-hand use, swiping that row towards a side moves the buttons there (Save nearest the edge) and the flags to the other side; Settings → Appearance has the same choice.
 
 **Behaviour:**
 
@@ -492,7 +492,7 @@ Answered on 26 Nov 2026; the sections above already reflect them.
 | Online speech recognition | Per-document switch, default on; offline or disallowed → clip saved, transcript deferred |
 | Document sources | Phone storage, Git checkout, Google Drive, OneDrive |
 | "Sentence or line" | "Line" meant word |
-| Tables | Adaptive: up to 8 rows, table = sentence and row = word; larger, row = sentence and cell = word |
+| Tables | Row = sentence, cell = word, always (27 Nov 2026; first decided as adaptive by size) |
 | Annotation storage | App database + export; no sidecar files |
 | Import | Supported in v1, with merge and re-anchoring |
 

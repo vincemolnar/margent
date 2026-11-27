@@ -18,9 +18,6 @@ class DocumentBuilder(
     private val segmenter: Segmenter,
     private val rules: SentenceRules = SentenceRules(),
 ) {
-    /** Tables with at most this many rows (header included) are one unit; larger ones go row by row. */
-    val smallTableRows = 8
-
     fun build(source: String, markdown: Boolean, language: String? = null): Document {
         val lang = language ?: LanguageGuess.guess(source)
         val parsed = if (markdown) MarkdownParser.parse(source) else PlainTextParser.parse(source)
@@ -42,18 +39,11 @@ class DocumentBuilder(
             BlockKind.FRONT_MATTER -> out += lineUnit(src, block, index, Sentence.Kind.FRONT_MATTER).copy(rawOnly = true)
             BlockKind.IMAGE -> out += Sentence(block.source.start, block.source.end, emptyList(), Sentence.Kind.IMAGE, index)
             BlockKind.RULE -> Unit
-            BlockKind.TABLE -> {
-                val rows = block.rows
-                if (rows.isEmpty()) return
-                if (rows.size <= smallTableRows) {
-                    val words = rows.map { row -> trimmedRow(src, row.source) }.map { Word(it.start, it.end) }
-                    out += Sentence(block.source.start, block.source.end, words, Sentence.Kind.TABLE, index)
-                } else {
-                    for (row in rows) {
-                        val span = trimmedRow(src, row.source)
-                        out += Sentence(span.start, span.end, row.cells.map { Word(it.start, it.end) }, Sentence.Kind.TABLE_ROW, index)
-                    }
-                }
+            // SPEC.md → Document model: a table row is a sentence and a cell a word, always.
+            BlockKind.TABLE -> for (row in block.rows) {
+                val span = trimmedRow(src, row.source)
+                if (span.isEmpty) continue
+                out += Sentence(span.start, span.end, row.cells.map { Word(it.start, it.end) }, Sentence.Kind.TABLE_ROW, index)
             }
         }
     }
