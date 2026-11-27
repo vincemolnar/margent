@@ -21,7 +21,7 @@ class RenderModelTest {
         assertEquals("gone", styles[StyleSpan.Kind.STRIKE])
         assertEquals("code", styles[StyleSpan.Kind.CODE])
         assertEquals("a link", styles[StyleSpan.Kind.LINK])
-        assertEquals("http://x.y", b.inline!!.styles.first { it.kind == StyleSpan.Kind.LINK }.url)
+        assertEquals("http://x.y", b.inline!!.styles.first { it.kind == StyleSpan.Kind.LINK }.value)
     }
 
     @Test

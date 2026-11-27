@@ -17,8 +17,13 @@ enum class BlockKind {
 }
 
 /** Inline styling of rendered text, for the rendered view (SPEC.md → Rendered review). */
-data class StyleSpan(val rendered: Span, val kind: Kind, val url: String? = null) {
-    enum class Kind { EMPHASIS, STRONG, STRIKE, CODE, LINK, HTML }
+data class StyleSpan(val rendered: Span, val kind: Kind, val value: String? = null) {
+    /**
+     * [value] is the URL of a LINK and the CSS colour ("#rrggbb") of a COLOR span.
+     * SUB/SUP/SANS/MONO come from math and HTML (`<sub>`, `<sup>`); SMALLCAPS from
+     * `<span class="smallcaps">`; FOOTNOTE marks a footnote reference.
+     */
+    enum class Kind { EMPHASIS, STRONG, STRIKE, CODE, LINK, HTML, SUB, SUP, SANS, MONO, SMALLCAPS, COLOR, MATH, FOOTNOTE }
 }
 
 /** An inline element that segmentation must not split. */

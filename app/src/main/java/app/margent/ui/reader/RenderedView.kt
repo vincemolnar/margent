@@ -30,6 +30,7 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.BaselineShift
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -217,6 +218,10 @@ class RenderedAdapter(private val doc: LoadedDocument) : ViewAdapter {
     }
 }
 
+/** "#rrggbb" (what :core emits for COLOR spans) → Color; anything else is ignored. */
+private fun cssColor(v: String): Color? =
+    if (v.length == 7 && v[0] == '#') v.substring(1).toLongOrNull(16)?.let { Color(0xFF000000 or it) } else null
+
 /** Rendered inline text with its styles; the image placeholder becomes a visible glyph. */
 private fun styled(inline: InlineText, codeBg: Color, link: Color): AnnotatedString = buildAnnotatedString {
     append(inline.text.replace(IMAGE_PLACEHOLDER, "▣"))
@@ -228,6 +233,13 @@ private fun styled(inline: InlineText, codeBg: Color, link: Color): AnnotatedStr
             StyleSpan.Kind.CODE -> SpanStyle(fontFamily = FontFamily.Monospace, background = codeBg)
             StyleSpan.Kind.LINK -> SpanStyle(color = link, textDecoration = TextDecoration.Underline)
             StyleSpan.Kind.HTML -> SpanStyle(fontFamily = FontFamily.Monospace, color = Color.Gray)
+            StyleSpan.Kind.SUB -> SpanStyle(baselineShift = BaselineShift.Subscript, fontSize = 0.75.em)
+            StyleSpan.Kind.SUP, StyleSpan.Kind.FOOTNOTE -> SpanStyle(baselineShift = BaselineShift.Superscript, fontSize = 0.75.em)
+            StyleSpan.Kind.SANS -> SpanStyle(fontFamily = FontFamily.SansSerif)
+            StyleSpan.Kind.MONO -> SpanStyle(fontFamily = FontFamily.Monospace)
+            StyleSpan.Kind.SMALLCAPS -> SpanStyle(fontFeatureSettings = "smcp, c2sc")
+            StyleSpan.Kind.COLOR -> SpanStyle(color = s.value?.let(::cssColor) ?: Color.Unspecified)
+            StyleSpan.Kind.MATH -> SpanStyle(fontFamily = FontFamily.Serif)
         }
         addStyle(style, s.rendered.start, s.rendered.end)
     }
