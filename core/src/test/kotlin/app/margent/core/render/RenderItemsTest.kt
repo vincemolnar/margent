@@ -40,4 +40,10 @@ class RenderItemsTest {
         assertEquals(0, RenderItems.itemAt(items, 6))
         assertEquals(1, RenderItems.itemAt(items, 8))
     }
+
+    @Test
+    fun columnWeightsFollowContentButStayBounded() {
+        val w = RenderItems.columnWeights(listOf(listOf(4, 0, 100), listOf(16, 0)))
+        assertEquals(listOf(4f, kotlin.math.sqrt(2f), kotlin.math.sqrt(60f)), w)
+    }
 }

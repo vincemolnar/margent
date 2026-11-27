@@ -31,6 +31,8 @@ sealed class RenderItem {
         override val source: Span,
         /** Last row of its table (draws the table's bottom border). */
         val last: Boolean,
+        /** Relative column widths, shared by all rows of the table (see [RenderItems.columnWeights]). */
+        val columnWeights: List<Float> = emptyList(),
     ) : RenderItem()
 
     data class Image(override val blockIndex: Int, val alt: String?, override val source: Span) : RenderItem()
@@ -44,8 +46,11 @@ object RenderItems {
         doc.blocks.forEachIndexed { i, b ->
             when (b.kind) {
                 BlockKind.PROSE, BlockKind.HEADING, BlockKind.CODE, BlockKind.HTML, BlockKind.MATH -> b.inline?.let { out += RenderItem.Text(i, b, it) }
-                BlockKind.TABLE -> b.rows.forEachIndexed { r, row ->
-                    out += RenderItem.TableRow(i, r, r == 0, row.inlines, row.cells, row.source, r == b.rows.lastIndex)
+                BlockKind.TABLE -> {
+                    val weights = columnWeights(b.rows.map { row -> row.inlines.map { it.text.length } })
+                    b.rows.forEachIndexed { r, row ->
+                        out += RenderItem.TableRow(i, r, r == 0, row.inlines, row.cells, row.source, r == b.rows.lastIndex, weights)
+                    }
                 }
                 BlockKind.IMAGE -> out += RenderItem.Image(i, b.context.alt, b.source)
                 BlockKind.RULE -> out += RenderItem.Rule(i, b.source)
@@ -53,6 +58,18 @@ object RenderItems {
             }
         }
         return out
+    }
+
+    /**
+     * Column widths from content: the square root of the longest cell text of each column
+     * (2 to 60 characters), so long columns get more room without starving short or empty ones.
+     */
+    fun columnWeights(lengths: List<List<Int>>): List<Float> {
+        val columns = lengths.maxOfOrNull { it.size } ?: 0
+        return (0 until columns).map { c ->
+            val longest = lengths.maxOf { it.getOrElse(c) { 0 } }
+            kotlin.math.sqrt(longest.coerceIn(2, 60).toFloat())
+        }
     }
 
     /**

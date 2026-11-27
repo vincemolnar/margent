@@ -82,7 +82,7 @@ object Latex {
         "mathscr" to Font.CALLIGRAPHIC,
     )
     private val ACCENTS = mapOf(
-        "vec" to "⃗", "overline" to "̅", "bar" to "̄", "hat" to "̂", "widehat" to "̂",
+        "overline" to "̅", "bar" to "̄", "hat" to "̂", "widehat" to "̂",
         "tilde" to "̃", "widetilde" to "̃", "dot" to "̇", "ddot" to "̈", "underline" to "̲",
     )
     private val IGNORED = setOf(
@@ -224,20 +224,25 @@ object Latex {
                 }
                 return
             }
+            // \vec{x} → bold x (ISO 80000-2): a combining arrow (U+20D7) is missing from common
+            // serif fonts, and the fallback glyph collides with what follows.
+            if (name == "vec") {
+                val from = out.length
+                argument(font)
+                style(from, StyleSpan.Kind.STRONG)
+                return
+            }
             ACCENTS[name]?.let { mark ->
                 val from = out.length
                 argument(font)
                 // A combining mark after every character of the argument (\overline{ab} → a̅b̅).
-                // \vec over several characters marks only the end (an arrow over the whole).
                 val inner = out.substring(from)
                 out.setLength(from)
-                val perChar = name != "vec" || inner.length == 1
                 for ((k, ch) in inner.withIndex()) {
                     out.append(ch)
                     val pairStart = Character.isHighSurrogate(ch) && k + 1 < inner.length
-                    if (perChar && !ch.isWhitespace() && !pairStart) out.append(mark)
+                    if (!ch.isWhitespace() && !pairStart) out.append(mark)
                 }
-                if (!perChar) out.append(mark)
                 // Styles recorded inside the argument predate the inserted marks; widen them.
                 remap(from, inner.length)
                 return

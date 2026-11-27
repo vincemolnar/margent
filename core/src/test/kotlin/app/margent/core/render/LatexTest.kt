@@ -43,7 +43,8 @@ class LatexTest {
 
     @Test
     fun accentsFracAndStackrel() {
-        assertEquals("x⃗", text("\\vec{x}"))
+        assertEquals("x", text("\\vec{x}"))
+        assertEquals(listOf("x"), styled("\\vec{x}", StyleSpan.Kind.STRONG))
         assertEquals("G̅", text("\\overline{G}"))
         assertEquals("a/b", text("\\frac{a}{b}"))
         assertEquals("(a + 1)/2", text("\\frac{a+1}{2}"))
@@ -55,7 +56,7 @@ class LatexTest {
     fun dissertationFormulas() {
         assertEquals("V = {bji ∣ i ∈ {1, …, n}}", text("V= \\{b_j^i \\mid i \\in \\{1, \\dots, n\\}\\}"))
         assertEquals("ρva ∧ ρerror", text("\\rho_{\\mathit{va}} \\land \\rho_{\\mathit{error}}"))
-        assertEquals("Bi(x⃗) ← φl", text("B_i(\\vec{x}) \\leftarrow \\varphi_l"))
+        assertEquals("Bi(x) ← φl", text("B_i(\\vec{x}) \\leftarrow \\varphi_l"))
     }
 
     @Test

@@ -80,7 +80,10 @@ Units are computed once, in source coordinates, from the AST; both the rendered 
 | Block image (image alone in its paragraph) | The image | None |
 | Inline image, inline code span, autolink, inline math | Part of its sentence | One word each |
 | Link | Part of its sentence | Words of the link text |
-| HTML block, math block | Whole block | One per line |
+| HTML block, math block | Whole block | One per line (math: per formula line, `\begin`/`\end` lines and trailing `\\` excluded) |
+| Footnote reference `[^n]` | Part of its sentence | One word (the label) |
+| Footnote definition `[^n]: …` | Like a paragraph; `[^n]:` is markup | ICU words (a URL-only definition: the URL) |
+| HTML block made only of layout wrappers (`<div …>`, `</div>`, `<p>`, `<center>`…) | Skipped (markup) | — |
 | Thematic break, blank lines | Skipped | — |
 | YAML front matter (`---` on line 1, closed by `---` or `...`, every line in between YAML-shaped: key, list item, comment, indented or blank) | Skipped in rendered view; one unit in raw view | One per line |
 
@@ -278,6 +281,12 @@ Clips live in `filesDir/clips/<annotationId>/<clipId>.m4a`; deleting a clip or a
 Three views of one source string: Rendered review, Raw review, and Edit. Switching between them keeps the current unit at the focus line.
 
 **Rendered review.** The custom Compose renderer. Supported: CommonMark + GFM (tables, task lists, strikethrough, autolinks), fenced code with a monospace style (no syntax highlighting in v1), block and inline images, blockquotes, nested lists. Unsupported HTML is shown as its raw text in a quiet style. Task-list checkboxes are display-only.
+
+- **Math** (`$…$`, GitLab `` $`…`$ ``, ```` ```math ```` fences) is drawn as styled Unicode text, with no TeX engine and no dependency: Greek letters, operators, relations, arrows, and set and logic symbols become their characters; Latin variables are italic; `^` and `_` become superscript and subscript styles; `\mathsf`, `\mathit`, `\mathbf`, `\mathrm`, and `\text` become text styles; `\mathbb` and `\mathcal` use the Unicode double-struck and script alphabets; `\vec{x}` is bold (ISO 80000-2), because the combining arrow collides with neighbouring glyphs; `\frac{a}{b}` is `a/b`; `\stackrel{?}{=}` puts the annotation as a superscript; an unknown command shows its name. A formula is one word, mapped to its LaTeX. Display math is centred, one line per formula line.
+- **Inline HTML**: `<sup>`, `<sub>`, `<strong>`/`<b>`, `<em>`/`<i>`, `<code>`, `<s>`, `<a href>`, `<br>`, and `<span>` with `class="smallcaps"`, a `math` class, or a CSS `color` render as those styles, the tags as nothing. Named colours use readable mid tones; `nt`-prefixed names (`ntred`, `ntgreen`) count as the plain colour. Other tags stay visible in the quiet raw style.
+- **HTML tables** render like GFM tables. Only the outermost `<tr>`/`<td>`/`<th>` count; a nested table's cells become text inside its cell. Empty cells are kept, so columns line up. Column widths follow content: the square root of each column's longest cell text (2 to 60 characters).
+- **Footnotes**: a reference renders as a superscript label; a definition renders as a small paragraph with its label in the gutter. `[text]` is a link only when a definition for `text` exists; otherwise it stays as typed.
+- **Figures and images** (planned): SVG, from files next to the document or from a zip holding the `.md` and its SVGs. TikZ is not rendered on the device.
 
 **Raw review.** The source text in the reading font (monospace optional), Markdown punctuation in a quieter colour, soft-wrapped. Same units, same highlights; a sentence's highlight covers its markup characters too.
 
@@ -495,6 +504,8 @@ Answered on 26 Nov 2026; the sections above already reflect them.
 | Tables | Row = sentence, cell = word, always (27 Nov 2026; first decided as adaptive by size) |
 | Annotation storage | App database + export; no sidecar files |
 | Import | Supported in v1, with merge and re-anchoring |
+| Math, HTML, footnotes | Rendered as styled text, no TeX engine (27 Nov 2026) |
+| Figures | Later, as SVG, including a zip with the `.md` and its SVGs; no TikZ on the device (27 Nov 2026) |
 
 ## Sources
 

@@ -211,7 +211,7 @@ class RenderedAdapter(private val doc: LoadedDocument) : ViewAdapter {
                 val text = remember(row, c) { styled(cell, codeBg, link) }
                 Box(
                     Modifier
-                        .weight(1f)
+                        .weight(row.columnWeights.getOrElse(c) { 1f })
                         .fillMaxHeight()
                         .drawBehind { paintHighlights(BoxGeometry(span, 0f, size.height, BoxGeometry.Kind.CELL), highlight) }
                         .border(0.5.dp, border)
@@ -231,7 +231,8 @@ private fun cssColor(v: String): Color? =
 /** Rendered inline text with its styles; the image placeholder becomes a visible glyph. */
 private fun styled(inline: InlineText, codeBg: Color, link: Color): AnnotatedString = buildAnnotatedString {
     append(inline.text.replace(IMAGE_PLACEHOLDER, "▣"))
-    for (s in inline.styles) {
+    // MATH (the serif face of a whole formula) first, so that \mathsf and the like inside win.
+    for (s in inline.styles.sortedBy { if (it.kind == StyleSpan.Kind.MATH) 0 else 1 }) {
         val style = when (s.kind) {
             StyleSpan.Kind.EMPHASIS -> SpanStyle(fontStyle = FontStyle.Italic)
             StyleSpan.Kind.STRONG -> SpanStyle(fontWeight = FontWeight.Bold)
@@ -239,7 +240,8 @@ private fun styled(inline: InlineText, codeBg: Color, link: Color): AnnotatedStr
             StyleSpan.Kind.CODE -> SpanStyle(fontFamily = FontFamily.Monospace, background = codeBg)
             StyleSpan.Kind.LINK -> SpanStyle(color = link, textDecoration = TextDecoration.Underline)
             StyleSpan.Kind.HTML -> SpanStyle(fontFamily = FontFamily.Monospace, color = Color.Gray)
-            StyleSpan.Kind.SUB -> SpanStyle(baselineShift = BaselineShift.Subscript, fontSize = 0.75.em)
+            // TeX drops a subscript about 0.15 em; Compose's Subscript (half an em) sits too low.
+            StyleSpan.Kind.SUB -> SpanStyle(baselineShift = BaselineShift(-0.25f), fontSize = 0.75.em)
             StyleSpan.Kind.SUP, StyleSpan.Kind.FOOTNOTE -> SpanStyle(baselineShift = BaselineShift.Superscript, fontSize = 0.75.em)
             StyleSpan.Kind.SANS -> SpanStyle(fontFamily = FontFamily.SansSerif)
             StyleSpan.Kind.MONO -> SpanStyle(fontFamily = FontFamily.Monospace)

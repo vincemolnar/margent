@@ -39,11 +39,16 @@ object MarkdownParser {
     }
 
     /** Labels of the link reference definitions (footnotes excluded): `[x]` is a link only if `x` is defined. */
-    private fun definedLabels(tree: ASTNode, src: String): Set<String> {
-        val out = HashSet<String>()
+    private fun definedLabels(tree: ASTNode, src: String): Map<String, String> {
+        val out = HashMap<String, String>()
         fun walk(n: ASTNode) {
             if (n.type.name == "LINK_DEFINITION") {
-                n.children.firstOrNull { it.type.name == "LINK_LABEL" }?.let { out += label(src.substring(it.startOffset, it.endOffset)) }
+                val l = n.children.firstOrNull { it.type.name == "LINK_LABEL" }
+                val d = n.children.firstOrNull { it.type.name == "LINK_DESTINATION" }
+                if (l != null) {
+                    val url = d?.let { src.substring(it.startOffset, it.endOffset).removePrefix("<").removeSuffix(">") }.orEmpty()
+                    out.putIfAbsent(label(src.substring(l.startOffset, l.endOffset)), url)
+                }
             } else {
                 n.children.forEach(::walk)
             }
@@ -71,7 +76,7 @@ object MarkdownParser {
         return out
     }
 
-    private class Walker(val src: String, val defs: Set<String>) {
+    private class Walker(val src: String, val defs: Map<String, String>) {
         val blocks = ArrayList<Block>()
         val markup = ArrayList<Span>()
 
@@ -349,20 +354,39 @@ object MarkdownParser {
         private fun htmlTable(span: Span): Boolean {
             val rows = ArrayList<TableRow>()
             val html = src.substring(span.start, span.end)
-            for (tr in TR.findAll(html)) {
-                val body = tr.groups[1]!!.range
-                val cells = ArrayList<Span>()
-                val inlines = ArrayList<InlineText>()
-                for (td in TD.findAll(html.substring(body.first, body.last + 1))) {
-                    val r = td.groups[2]!!.range
-                    val start = span.start + body.first + r.first
-                    val content = trim(Span(start, start + r.last + 1 - r.first))
-                    val inline = InlineBuilder(src, defs).apply { html(content.start, content.end) }.build()
-                    markup += inline.map.gapSpans()
-                    cells += content
-                    inlines += inline
+            // Only the outermost table's <tr> and <td> count; a nested table stays inside its cell.
+            var depth = 0
+            var rowStart = -1
+            var cellStart = -1
+            var cells = ArrayList<Span>()
+            var inlines = ArrayList<InlineText>()
+            for (t in TAG.findAll(html)) {
+                val name = t.groupValues[2].lowercase()
+                val closing = t.groupValues[1] == "/"
+                val at = span.start + t.range.first
+                val after = span.start + t.range.last + 1
+                if (name == "table") depth += if (closing) -1 else 1
+                if (depth != 1 || name == "table") continue
+                when {
+                    name == "tr" && !closing -> {
+                        rowStart = at
+                        cells = ArrayList()
+                        inlines = ArrayList()
+                    }
+                    (name == "td" || name == "th") && !closing -> cellStart = after
+                    (name == "td" || name == "th") && closing && cellStart >= 0 -> {
+                        val content = trim(Span(cellStart, at))
+                        val inline = InlineBuilder(src, defs).apply { html(content.start, content.end) }.build()
+                        markup += inline.map.gapSpans()
+                        cells += content
+                        inlines += inline
+                        cellStart = -1
+                    }
+                    name == "tr" && closing && rowStart >= 0 -> {
+                        if (cells.isNotEmpty()) rows += TableRow(Span(rowStart, after), cells, inlines)
+                        rowStart = -1
+                    }
                 }
-                if (cells.isNotEmpty()) rows += TableRow(Span(span.start + tr.range.first, span.start + tr.range.last + 1), cells, inlines)
             }
             if (rows.isEmpty()) return false
             for (t in ANY_TAG.findAll(html)) markup += Span(span.start + t.range.first, span.start + t.range.last + 1)
@@ -429,7 +453,7 @@ object MarkdownParser {
     }
 
     /** Builds the rendered text, offset map and atoms of one paragraph or heading. */
-    private class InlineBuilder(val src: String, val defs: Set<String>) {
+    private class InlineBuilder(val src: String, val defs: Map<String, String>) {
         private val b = OffsetMap.Builder()
         private val atoms = ArrayList<Atom>()
         private val hardBreaks = ArrayList<Int>()
@@ -776,6 +800,7 @@ object MarkdownParser {
             if (b.renderedLength > r0) {
                 atoms += Atom(Span(r0, b.renderedLength), Atom.Kind.LINK)
                 val url = n.children.firstOrNull { it.type.name == "LINK_DESTINATION" }?.let { src.substring(it.startOffset, it.endOffset) }
+                    ?: n.children.firstOrNull { it.type.name == "LINK_LABEL" }?.let { defs[MarkdownParser.label(src.substring(it.startOffset, it.endOffset))] }
                 styles += StyleSpan(Span(r0, b.renderedLength), StyleSpan.Kind.LINK, url)
             }
             b.inlineGap(textNode.endOffset, n.endOffset)
@@ -797,7 +822,8 @@ object MarkdownParser {
     // Inline HTML.
     private val TAG = Regex("""<(/?)([a-zA-Z][a-zA-Z0-9]*)\b([^>]*?)(/?)>""", RegexOption.DOT_MATCHES_ALL)
     private val INLINE_TAGS = setOf(
-        "br", "sup", "sub", "strong", "b", "em", "i", "cite", "var", "dfn", "code", "kbd", "samp", "tt",
+        // A table nested in a table cell: its structure renders as nothing, its cells as text.
+        "table", "thead", "tbody", "tfoot", "tr", "td", "th", "br", "sup", "sub", "strong", "b", "em", "i", "cite", "var", "dfn", "code", "kbd", "samp", "tt",
         "s", "del", "strike", "a", "span", "font", "u", "ins", "mark", "small", "big", "abbr", "q",
     )
     private val HREF = Regex("""href\s*=\s*["']([^"']*)["']""", RegexOption.IGNORE_CASE)
@@ -810,8 +836,6 @@ object MarkdownParser {
     private val HTML_TOKEN = Regex("""<[^>]*>|[$]`[^`]*`[$]|&(?:amp|lt|gt|nbsp|quot|#39);|[ \t]*\r?\n\s*""")
     private val ENTITIES = mapOf("&amp;" to "&", "&lt;" to "<", "&gt;" to ">", "&nbsp;" to " ", "&quot;" to "\"", "&#39;" to "'")
 
-    private val TR = Regex("""<tr\b[^>]*>(.*?)</tr\s*>""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
-    private val TD = Regex("""<(t[dh])\b[^>]*>(.*?)</\1\s*>""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
 
     /** An HTML block that is only layout wrappers (`<div class="…">`, `</div>`): no rendered form. */
     private val WRAPPER = Regex(
