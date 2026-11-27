@@ -276,6 +276,15 @@ object Latex {
                     if (spaced) out.append(' ')
                     return
                 }
+                // Environments (aligned, cases…) only frame the content; lines are split by the caller.
+                "begin", "end" -> {
+                    capture(font)
+                    return
+                }
+                "\\" -> {
+                    appendRaw(" ")
+                    return
+                }
                 "not" -> {
                     val from = out.length
                     argument(font)
@@ -397,6 +406,8 @@ object Latex {
                     if (scriptDepth == 0) out.append(' ')
                 }
                 math && c == '\'' -> out.append('′')
+                // Alignment points of aligned/cases render as nothing.
+                math && c == '&' -> Unit
                 c.isLetter() && font == Font.DEFAULT -> {
                     // Variables are italic in math.
                     val from = out.length

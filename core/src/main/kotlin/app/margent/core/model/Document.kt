@@ -14,6 +14,9 @@ enum class BlockKind {
 
     /** A thematic break: drawn as a divider in the rendered view, no units. */
     RULE,
+
+    /** Display math (a ```math fence): one atomic rendered line per formula line. */
+    MATH,
 }
 
 /** Inline styling of rendered text, for the rendered view (SPEC.md → Rendered review). */
@@ -31,6 +34,9 @@ data class Atom(val rendered: Span, val kind: Kind) {
     enum class Kind {
         /** One word, no break inside. */
         CODE, AUTOLINK, IMAGE, URL, MATH,
+
+        /** A footnote reference ([^3]), rendered as a superscript label. */
+        FOOTNOTE,
 
         /** No sentence break inside, but its text has ordinary words. */
         LINK,
@@ -76,8 +82,11 @@ data class BlockContext(
     val task: Boolean? = null,
     /** Alt text of a block image. */
     val alt: String? = null,
+    /** Label of the footnote this block defines ("3" for `[^3]: …`); null otherwise. */
+    val footnote: String? = null,
 )
 
+/** A table row; [cells] keeps empty cells (as empty spans) so that columns stay aligned. */
 class TableRow(val source: Span, val cells: List<Span>, val inlines: List<InlineText> = emptyList())
 
 /** A word unit: source span, UTF-16 offsets. */
@@ -98,7 +107,7 @@ data class Sentence(
     val blockIndex: Int,
     val rawOnly: Boolean = false,
 ) {
-    enum class Kind { SENTENCE, HEADING, CODE, TABLE, TABLE_ROW, IMAGE, HTML, FRONT_MATTER }
+    enum class Kind { SENTENCE, HEADING, CODE, TABLE, TABLE_ROW, IMAGE, HTML, FRONT_MATTER, MATH }
 
     val span: Span get() = Span(start, end)
 }

@@ -1,5 +1,6 @@
 package app.margent.core.segment
 
+import app.margent.core.model.Atom
 import app.margent.core.model.BlockKind
 import app.margent.core.model.Document
 import app.margent.core.testing.Icu4jSegmenter
@@ -72,7 +73,10 @@ class UnitMappingTest {
                 val map = inline!!.map
                 val r0 = map.toRendered(s.start)
                 val r1 = map.toRendered(s.end).coerceAtLeast(r0)
-                val rendered = inline.text.substring(r0, r1)
+                // Math renders converted text (ℓ for \ell), so its characters are not in the source.
+                val math = inline.atoms.filter { it.kind == Atom.Kind.MATH }.map { it.rendered }
+                val rendered = (r0 until r1).filter { r -> math.none { r >= it.start && r < it.end } }
+                    .map { inline.text[it] }.joinToString("")
                 assertSubsequence(rendered, text, "sentence $i")
             }
             prevEnd = s.end

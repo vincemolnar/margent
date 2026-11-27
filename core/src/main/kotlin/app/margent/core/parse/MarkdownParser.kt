@@ -9,6 +9,7 @@ import app.margent.core.model.OffsetMap
 import app.margent.core.model.Span
 import app.margent.core.model.StyleSpan
 import app.margent.core.model.TableRow
+import app.margent.core.render.Latex
 import org.intellij.markdown.ast.ASTNode
 import org.intellij.markdown.flavours.gfm.GFMFlavourDescriptor
 import org.intellij.markdown.parser.CancellationToken
@@ -31,11 +32,30 @@ object MarkdownParser {
         val fm = FrontMatter.find(source)
         val masked = if (fm == null) source else FrontMatter.mask(source, fm.whole)
         val tree = parser.buildMarkdownTreeFromString(masked as CharSequence)
-        val walker = Walker(source)
+        val walker = Walker(source, definedLabels(tree, source))
         if (fm != null) walker.frontMatter(fm)
         walker.container(tree)
         return ParsedSource(walker.blocks, normalise(walker.markup))
     }
+
+    /** Labels of the link reference definitions (footnotes excluded): `[x]` is a link only if `x` is defined. */
+    private fun definedLabels(tree: ASTNode, src: String): Set<String> {
+        val out = HashSet<String>()
+        fun walk(n: ASTNode) {
+            if (n.type.name == "LINK_DEFINITION") {
+                n.children.firstOrNull { it.type.name == "LINK_LABEL" }?.let { out += label(src.substring(it.startOffset, it.endOffset)) }
+            } else {
+                n.children.forEach(::walk)
+            }
+        }
+        walk(tree)
+        return out
+    }
+
+    /** "[Foo  Bar]" → "foo bar", as CommonMark matches labels. */
+    internal fun label(raw: String): String = raw.trim().removePrefix("[").removeSuffix("]").trim().lowercase().replace(WS, " ")
+
+    private val WS = Regex("""\s+""")
 
     private fun normalise(spans: List<Span>): List<Span> {
         val sorted = spans.filter { !it.isEmpty }.sortedBy { it.start }
@@ -51,7 +71,7 @@ object MarkdownParser {
         return out
     }
 
-    private class Walker(val src: String) {
+    private class Walker(val src: String, val defs: Set<String>) {
         val blocks = ArrayList<Block>()
         val markup = ArrayList<Span>()
 
@@ -104,7 +124,7 @@ object MarkdownParser {
                     mark(n)
                     blocks += Block(BlockKind.RULE, Span(n.startOffset, n.endOffset), context = takeContext())
                 }
-                "LINK_DEFINITION" -> mark(n)
+                "LINK_DEFINITION" -> linkDefinition(n)
                 "EOL", "WHITE_SPACE" -> Unit
                 else -> if (n.children.isNotEmpty()) container(n) else Unit
             }
@@ -134,13 +154,49 @@ object MarkdownParser {
                 blocks += Block(BlockKind.IMAGE, Span(n.startOffset, n.endOffset), context = takeContext { it.copy(alt = alt) })
                 return
             }
-            val inline = InlineBuilder(src).apply { children(n) }.build()
+            // "[^3]: text" is a footnote definition: the label becomes the block's marker.
+            val first = meaningful.getOrNull(0)
+            val colon = meaningful.getOrNull(1)
+            val note = first?.let { footnoteLabel(it) }
+            if (note != null && colon != null && colon.type.name == ":" && colon.startOffset == first.endOffset) {
+                val rest = n.children.subList(n.children.indexOf(colon) + 1, n.children.size)
+                val inline = InlineBuilder(src, defs).apply { prefixed(n.startOffset, colon.endOffset, rest) }.build()
+                if (inline.text.isNotBlank()) {
+                    markup += inline.map.gapSpans()
+                    blocks += Block(BlockKind.PROSE, Span(n.startOffset, n.endOffset), inline, context = takeContext { it.copy(footnote = note) })
+                    return
+                }
+            }
+            val inline = InlineBuilder(src, defs).apply { children(n) }.build()
             markup += inline.map.gapSpans()
             blocks += Block(BlockKind.PROSE, Span(n.startOffset, n.endOffset), inline, context = takeContext())
         }
 
+        /** "3" for a `[^3]` reference node; null for anything else. */
+        private fun footnoteLabel(n: ASTNode): String? {
+            if (n.type.name != "SHORT_REFERENCE_LINK") return null
+            val label = n.children.firstOrNull { it.type.name == "LINK_LABEL" } ?: return null
+            val raw = src.substring(label.startOffset, label.endOffset)
+            return if (raw.startsWith("[^") && raw.endsWith("]") && raw.length > 3) raw.substring(2, raw.length - 1) else null
+        }
+
+        /** A footnote whose text is only a URL parses as a link definition: render it as a footnote. */
+        private fun linkDefinition(n: ASTNode) {
+            val label = n.children.firstOrNull { it.type.name == "LINK_LABEL" }
+            val dest = n.children.firstOrNull { it.type.name == "LINK_DESTINATION" }
+            val raw = label?.let { src.substring(it.startOffset, it.endOffset) }
+            if (raw == null || dest == null || !raw.startsWith("[^") || raw.length <= 3) {
+                mark(n)
+                return
+            }
+            val inline = InlineBuilder(src, defs).apply { urlDefinition(n.startOffset, dest.startOffset, dest.endOffset, n.endOffset) }.build()
+            markup += inline.map.gapSpans()
+            val note = raw.substring(2, raw.length - 1)
+            blocks += Block(BlockKind.PROSE, Span(n.startOffset, n.endOffset), inline, context = takeContext { it.copy(footnote = note) })
+        }
+
         private fun atxHeading(n: ASTNode, level: Int) {
-            val b = InlineBuilder(src)
+            val b = InlineBuilder(src, defs)
             for (c in n.children) {
                 when (c.type.name) {
                     "ATX_HEADER" -> mark(c)
@@ -151,7 +207,7 @@ object MarkdownParser {
         }
 
         private fun setextHeading(n: ASTNode, level: Int) {
-            val b = InlineBuilder(src)
+            val b = InlineBuilder(src, defs)
             for (c in n.children) {
                 when (c.type.name) {
                     "SETEXT_CONTENT" -> b.trimmedContent(c)
@@ -171,6 +227,8 @@ object MarkdownParser {
         }
 
         private fun codeFence(n: ASTNode) {
+            val lang = n.children.firstOrNull { it.type.name == "FENCE_LANG" }?.let { src.substring(it.startOffset, it.endOffset).trim() }
+            if (lang.equals("math", ignoreCase = true) && mathFence(n)) return
             val lines = ArrayList<Span>()
             for (c in n.children) {
                 when (c.type.name) {
@@ -189,6 +247,51 @@ object MarkdownParser {
                 BlockKind.CODE, Span(n.startOffset, n.endOffset), verbatim(content, indent),
                 lines = lines.filter { !it.isEmpty }, context = takeContext(), content = content,
             )
+        }
+
+        /**
+         * A ```math fence → display math: each formula line (a trailing `\\` and `\begin`/`\end`
+         * lines removed) is one atomic rendered line. False if nothing renders (then it is code).
+         */
+        private fun mathFence(n: ASTNode): Boolean {
+            val b = OffsetMap.Builder()
+            val lines = ArrayList<Span>()
+            val atoms = ArrayList<Atom>()
+            val styles = ArrayList<StyleSpan>()
+            val frame = ArrayList<Span>()
+            for (c in n.children.filter { it.type.name == "CODE_FENCE_CONTENT" }) {
+                val whole = trim(Span(c.startOffset, c.endOffset))
+                var end = whole.end
+                if (end - whole.start >= 2 && src.startsWith("\\\\", end - 2)) end = trimEnd(Span(whole.start, end - 2)).end
+                val line = Span(whole.start, end)
+                val latex = src.substring(line.start, line.end)
+                val m = if (line.isEmpty || ENVIRONMENT.matches(latex)) null else Latex.render(latex)
+                if (m == null || m.text.isBlank()) {
+                    if (!whole.isEmpty) frame += whole
+                    continue
+                }
+                if (end < whole.end) frame += Span(end, whole.end)
+                if (b.renderedLength > 0) {
+                    val nl = lineStart(line.start) - 1
+                    b.mapped("\n", nl, nl + 1)
+                }
+                val r0 = b.renderedLength
+                b.mapped(m.text, line.start, line.end)
+                for (st in m.styles) styles += st.copy(rendered = Span(st.rendered.start + r0, st.rendered.end + r0))
+                styles += StyleSpan(Span(r0, b.renderedLength), StyleSpan.Kind.MATH)
+                atoms += Atom(Span(r0, b.renderedLength), Atom.Kind.MATH)
+                lines += line
+            }
+            if (lines.isEmpty()) return false
+            for (c in n.children) if (c.type.name in setOf("CODE_FENCE_START", "CODE_FENCE_END", "FENCE_LANG")) mark(c)
+            markup += frame
+            val (text, map) = b.build()
+            val inline = InlineText(text, map, atoms, emptyList(), styles.sortedBy { it.rendered.start })
+            blocks += Block(
+                BlockKind.MATH, Span(n.startOffset, n.endOffset), inline, lines = lines, context = takeContext(),
+                content = Span(lines.first().start, lines.last().end),
+            )
+            return true
         }
 
         private fun codeBlock(n: ASTNode) {
@@ -210,9 +313,10 @@ object MarkdownParser {
                         val inlines = ArrayList<InlineText>()
                         for (cell in c.children) {
                             when (cell.type.name) {
-                                "CELL" -> trim(Span(cell.startOffset, cell.endOffset)).takeIf { !it.isEmpty }?.let {
+                                // Empty cells are kept (as empty spans), so that columns stay aligned.
+                                "CELL" -> trim(Span(cell.startOffset, cell.endOffset)).let {
                                     cells += it
-                                    val inline = InlineBuilder(src).apply { trimmedContent(cell) }.build()
+                                    val inline = InlineBuilder(src, defs).apply { trimmedContent(cell) }.build()
                                     markup += inline.map.gapSpans()
                                     inlines += inline
                                 }
@@ -229,9 +333,41 @@ object MarkdownParser {
 
         private fun htmlBlock(n: ASTNode) {
             val span = Span(n.startOffset, n.endOffset)
+            val html = src.substring(span.start, span.end)
+            // A lone <div class="…"> or </div> (Pandoc's wrappers) renders as nothing.
+            if (WRAPPER.matches(html)) {
+                mark(n)
+                return
+            }
+            if (html.trimStart().startsWith("<table", ignoreCase = true) && htmlTable(span)) return
             blocks += Block(
                 BlockKind.HTML, span, verbatim(span, 0), lines = lineSpans(span), context = takeContext(), content = span,
             )
+        }
+
+        /** An HTML `<table>` → a TABLE block: `<tr>` rows, `<td>`/`<th>` cells (empty cells kept). */
+        private fun htmlTable(span: Span): Boolean {
+            val rows = ArrayList<TableRow>()
+            val html = src.substring(span.start, span.end)
+            for (tr in TR.findAll(html)) {
+                val body = tr.groups[1]!!.range
+                val cells = ArrayList<Span>()
+                val inlines = ArrayList<InlineText>()
+                for (td in TD.findAll(html.substring(body.first, body.last + 1))) {
+                    val r = td.groups[2]!!.range
+                    val start = span.start + body.first + r.first
+                    val content = trim(Span(start, start + r.last + 1 - r.first))
+                    val inline = InlineBuilder(src, defs).apply { html(content.start, content.end) }.build()
+                    markup += inline.map.gapSpans()
+                    cells += content
+                    inlines += inline
+                }
+                if (cells.isNotEmpty()) rows += TableRow(Span(span.start + tr.range.first, span.start + tr.range.last + 1), cells, inlines)
+            }
+            if (rows.isEmpty()) return false
+            for (t in ANY_TAG.findAll(html)) markup += Span(span.start + t.range.first, span.start + t.range.last + 1)
+            blocks += Block(BlockKind.TABLE, span, rows = rows, context = takeContext())
+            return true
         }
 
         private fun lineStart(offset: Int): Int {
@@ -293,7 +429,7 @@ object MarkdownParser {
     }
 
     /** Builds the rendered text, offset map and atoms of one paragraph or heading. */
-    private class InlineBuilder(val src: String) {
+    private class InlineBuilder(val src: String, val defs: Set<String>) {
         private val b = OffsetMap.Builder()
         private val atoms = ArrayList<Atom>()
         private val hardBreaks = ArrayList<Int>()
@@ -301,17 +437,175 @@ object MarkdownParser {
         private var lineStart = true
         private var lastWasHardBreak = false
 
+        /** Inline HTML elements still open: their style applies from [r0] to the closing tag. */
+        private class OpenTag(val name: String, val r0: Int, val kind: StyleSpan.Kind?, val value: String?)
+        private val open = ArrayList<OpenTag>()
+
         fun trimmedContent(n: ASTNode) {
             // Leading and trailing whitespace of a heading or table cell is structure.
             val kids = n.children
             val first = kids.indexOfFirst { it.type.name != "WHITE_SPACE" }
             val last = kids.indexOfLast { it.type.name != "WHITE_SPACE" }
             if (first < 0) return
-            for (i in first..last) inline(kids[i])
+            nodes(kids.subList(first, last + 1))
         }
 
-        fun children(n: ASTNode) {
-            for (c in n.children) inline(c)
+        fun children(n: ASTNode) = nodes(n.children)
+
+        /** A footnote definition: `[^3]:` (source [start, end)) is structure, then [rest]. */
+        fun prefixed(start: Int, end: Int, rest: List<ASTNode>) {
+            b.structureGap(start, end)
+            lineStart = true
+            nodes(rest)
+        }
+
+        /** `[^4]: <https://…>`: the URL is the footnote's text. */
+        fun urlDefinition(start: Int, destStart: Int, destEnd: Int, end: Int) {
+            b.structureGap(start, destStart)
+            var u0 = destStart
+            var u1 = destEnd
+            if (src[u0] == '<' && u1 - u0 >= 2 && src[u1 - 1] == '>') {
+                b.inlineGap(u0, u0 + 1)
+                u0++
+                u1--
+            }
+            val r0 = b.renderedLength
+            b.text(src, u0, u1)
+            atoms += Atom(Span(r0, b.renderedLength), Atom.Kind.URL)
+            styles += StyleSpan(Span(r0, b.renderedLength), StyleSpan.Kind.LINK, src.substring(u0, u1))
+            b.inlineGap(u1, destEnd)
+            b.structureGap(destEnd, end)
+        }
+
+        /**
+         * Raw HTML text (an HTML table cell): tags become styles, `$`…`$` math is rendered,
+         * line breaks and indentation collapse to one space.
+         */
+        fun html(start: Int, end: Int) {
+            var t = start
+            var m = HTML_TOKEN.find(src, start)
+            while (m != null && m.range.last < end) {
+                val ms = m.range.first
+                val me = m.range.last + 1
+                text(t, ms)
+                val tok = m.value
+                when {
+                    tok.startsWith("<") -> htmlTag(ms, me)
+                    tok.startsWith("$") -> math(ms, ms + 2, me - 2, me)
+                    tok.startsWith("&") -> {
+                        b.mapped(ENTITIES[tok] ?: tok, ms, me)
+                        lineStart = false
+                    }
+                    else -> b.mapped(" ", ms, me)
+                }
+                t = me
+                m = HTML_TOKEN.find(src, me)
+            }
+            text(t, end)
+        }
+
+        /** Inline nodes; `$` `code` `$` arriving as loose siblings (after an HTML tag) is math too. */
+        private fun nodes(kids: List<ASTNode>) {
+            var i = 0
+            while (i < kids.size) {
+                val c = kids[i]
+                val code = kids.getOrNull(i + 1)
+                val close = kids.getOrNull(i + 2)
+                if (c.type.name == "DOLLAR" && code?.type?.name == "CODE_SPAN" && close?.type?.name == "DOLLAR" &&
+                    c.endOffset == code.startOffset && code.endOffset == close.startOffset
+                ) {
+                    val (a, z) = codeInner(code)
+                    math(c.startOffset, a, z, close.endOffset)
+                    i += 3
+                } else {
+                    inline(c)
+                    i++
+                }
+            }
+        }
+
+        private fun codeInner(n: ASTNode): Pair<Int, Int> {
+            val kids = n.children
+            val openTicks = kids.takeWhile { it.type.name == "BACKTICK" || it.type.name == "ESCAPED_BACKTICKS" }
+            val closeTicks = kids.takeLastWhile { it.type.name == "BACKTICK" || it.type.name == "ESCAPED_BACKTICKS" }
+            val a = openTicks.lastOrNull()?.endOffset ?: n.startOffset
+            val z = closeTicks.firstOrNull()?.startOffset ?: n.endOffset
+            return a to maxOf(a, z)
+        }
+
+        /**
+         * LaTeX math: source [open, close) with the formula at [contentStart, contentEnd); the
+         * delimiters are inline markup, the formula one atomic run of styled Unicode text.
+         */
+        private fun math(open: Int, contentStart: Int, contentEnd: Int, close: Int) {
+            val m = Latex.render(src.substring(contentStart, contentEnd))
+            if (m.text.isBlank()) {
+                b.inlineGap(open, close)
+                return
+            }
+            b.inlineGap(open, contentStart)
+            val r0 = b.renderedLength
+            b.mapped(m.text, contentStart, contentEnd)
+            for (st in m.styles) styles += st.copy(rendered = Span(st.rendered.start + r0, st.rendered.end + r0))
+            styles += StyleSpan(Span(r0, b.renderedLength), StyleSpan.Kind.MATH)
+            atoms += Atom(Span(r0, b.renderedLength), Atom.Kind.MATH)
+            b.inlineGap(contentEnd, close)
+            lineStart = false
+            lastWasHardBreak = false
+        }
+
+        /**
+         * Inline HTML (SPEC.md → Rendered review → HTML): known formatting tags render as the
+         * style they stand for and the tags themselves as nothing; unknown tags stay visible.
+         */
+        private fun htmlTag(s: Int, e: Int) {
+            val m = TAG.matchEntire(src.substring(s, e))
+            val name = m?.groupValues?.get(2)?.lowercase()
+            if (m == null || name == null || name !in INLINE_TAGS) {
+                val r0 = b.renderedLength
+                text(s, e)
+                styles += StyleSpan(Span(r0, b.renderedLength), StyleSpan.Kind.HTML)
+                return
+            }
+            if (name == "br") {
+                hardBreaks += b.renderedLength
+                b.mapped("\n", s, e)
+                lastWasHardBreak = true
+                lineStart = false
+                return
+            }
+            b.inlineGap(s, e)
+            val closing = m.groupValues[1] == "/"
+            val selfClosing = m.groupValues[4] == "/"
+            if (closing) {
+                val k = open.indexOfLast { it.name == name }
+                if (k >= 0) {
+                    val t = open.removeAt(k)
+                    if (t.kind != null && b.renderedLength > t.r0) styles += StyleSpan(Span(t.r0, b.renderedLength), t.kind, t.value)
+                }
+            } else if (!selfClosing) {
+                val (kind, value) = tagStyle(name, m.groupValues[3])
+                open += OpenTag(name, b.renderedLength, kind, value)
+            }
+        }
+
+        private fun tagStyle(name: String, attrs: String): Pair<StyleSpan.Kind?, String?> = when (name) {
+            "sup" -> StyleSpan.Kind.SUP to null
+            "sub" -> StyleSpan.Kind.SUB to null
+            "strong", "b" -> StyleSpan.Kind.STRONG to null
+            "em", "i", "cite", "var", "dfn" -> StyleSpan.Kind.EMPHASIS to null
+            "code", "kbd", "samp", "tt" -> StyleSpan.Kind.MONO to null
+            "s", "del", "strike" -> StyleSpan.Kind.STRIKE to null
+            "a" -> StyleSpan.Kind.LINK to HREF.find(attrs)?.groupValues?.get(1)
+            else -> {
+                val color = (CSS_COLOR.find(attrs) ?: FONT_COLOR.find(attrs))?.groupValues?.get(1)?.let(::cssColor)
+                when {
+                    color != null -> StyleSpan.Kind.COLOR to color
+                    attrs.contains("smallcaps") || attrs.contains("small-caps") -> StyleSpan.Kind.SMALLCAPS to null
+                    CLASS_MATH.containsMatchIn(attrs) -> StyleSpan.Kind.MATH to null
+                    else -> null to null
+                }
+            }
         }
 
         private fun text(start: Int, end: Int) {
@@ -390,7 +684,18 @@ object MarkdownParser {
                     b.inlineGap(maxOf(innerStart, innerEnd), e)
                     lineStart = false
                 }
-                "INLINE_LINK", "FULL_REFERENCE_LINK", "SHORT_REFERENCE_LINK" -> link(n)
+                "INLINE_LINK" -> link(n)
+                "FULL_REFERENCE_LINK", "SHORT_REFERENCE_LINK" -> {
+                    val label = n.children.firstOrNull { it.type.name == "LINK_LABEL" }
+                    val raw = label?.let { src.substring(it.startOffset, it.endOffset) }.orEmpty()
+                    when {
+                        n.type.name == "SHORT_REFERENCE_LINK" && raw.startsWith("[^") && raw.length > 3 ->
+                            footnoteRef(s, label!!.startOffset + 2, label.endOffset - 1, e)
+                        // "[text]" with no definition is not a link (CommonMark): it stays as typed.
+                        MarkdownParser.label(raw) !in defs -> children(n)
+                        else -> link(n)
+                    }
+                }
                 "IMAGE" -> {
                     val r0 = b.renderedLength
                     b.mapped(IMAGE_PLACEHOLDER, s, e)
@@ -421,10 +726,13 @@ object MarkdownParser {
                     atoms += Atom(Span(r0, b.renderedLength), Atom.Kind.URL)
                     styles += StyleSpan(Span(r0, b.renderedLength), StyleSpan.Kind.LINK, src.substring(s, e))
                 }
-                "HTML_TAG" -> {
-                    val r0 = b.renderedLength
-                    text(s, e)
-                    styles += StyleSpan(Span(r0, b.renderedLength), StyleSpan.Kind.HTML)
+                "HTML_TAG" -> htmlTag(s, e)
+                "INLINE_MATH" -> {
+                    val code = n.children.firstOrNull { it.type.name == "CODE_SPAN" }
+                    val lead = n.children.takeWhile { it.type.name == "DOLLAR" }.lastOrNull()?.endOffset ?: s
+                    val trail = n.children.takeLastWhile { it.type.name == "DOLLAR" }.firstOrNull()?.startOffset ?: e
+                    val (a, z) = if (code != null) codeInner(code) else lead to maxOf(lead, trail)
+                    if (z > a) math(s, a, z, e) else children(n)
                 }
                 else -> if (n.children.isEmpty()) text(s, e) else children(n)
             }
@@ -437,6 +745,18 @@ object MarkdownParser {
                     else -> inline(c)
                 }
             }
+        }
+
+        /** `[^3]` → a superscript "3": one word, the brackets and caret are markup. */
+        private fun footnoteRef(s: Int, labelStart: Int, labelEnd: Int, e: Int) {
+            b.inlineGap(s, labelStart)
+            val r0 = b.renderedLength
+            b.text(src, labelStart, labelEnd)
+            atoms += Atom(Span(r0, b.renderedLength), Atom.Kind.FOOTNOTE)
+            styles += StyleSpan(Span(r0, b.renderedLength), StyleSpan.Kind.FOOTNOTE)
+            b.inlineGap(labelEnd, e)
+            lineStart = false
+            lastWasHardBreak = false
         }
 
         private fun link(n: ASTNode) {
@@ -466,13 +786,66 @@ object MarkdownParser {
             val (text, map) = b.build()
             val math = INLINE_MATH.findAll(text)
                 .map { Span(it.range.first, it.range.last + 1) }
-                .filter { m -> atoms.none { it.kind == Atom.Kind.CODE && it.rendered.overlaps(m) } }
+                .filter { m -> atoms.none { it.rendered.overlaps(m) } }
                 .map { Atom(it, Atom.Kind.MATH) }
             return InlineText(text, map, (atoms + math).sortedBy { it.rendered.start }, hardBreaks, styles.sortedBy { it.rendered.start })
         }
     }
 
     private val BULLETS = listOf("•", "◦", "▪")
+
+    // Inline HTML.
+    private val TAG = Regex("""<(/?)([a-zA-Z][a-zA-Z0-9]*)\b([^>]*?)(/?)>""", RegexOption.DOT_MATCHES_ALL)
+    private val INLINE_TAGS = setOf(
+        "br", "sup", "sub", "strong", "b", "em", "i", "cite", "var", "dfn", "code", "kbd", "samp", "tt",
+        "s", "del", "strike", "a", "span", "font", "u", "ins", "mark", "small", "big", "abbr", "q",
+    )
+    private val HREF = Regex("""href\s*=\s*["']([^"']*)["']""", RegexOption.IGNORE_CASE)
+    private val CSS_COLOR = Regex("""style\s*=\s*["'][^"']*?(?<![-\w])color\s*:\s*([#\w]+)""", RegexOption.IGNORE_CASE)
+    private val FONT_COLOR = Regex("""color\s*=\s*["']?([#\w]+)""", RegexOption.IGNORE_CASE)
+    private val CLASS_MATH = Regex("""class\s*=\s*["'][^"']*\bmath\b""", RegexOption.IGNORE_CASE)
+    private val ANY_TAG = Regex("""<[^>]*>""")
+
+    /** In raw HTML: a tag, `$`…`$` math, an entity, or a line break with its indentation. */
+    private val HTML_TOKEN = Regex("""<[^>]*>|[$]`[^`]*`[$]|&(?:amp|lt|gt|nbsp|quot|#39);|[ \t]*\r?\n\s*""")
+    private val ENTITIES = mapOf("&amp;" to "&", "&lt;" to "<", "&gt;" to ">", "&nbsp;" to " ", "&quot;" to "\"", "&#39;" to "'")
+
+    private val TR = Regex("""<tr\b[^>]*>(.*?)</tr\s*>""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
+    private val TD = Regex("""<(t[dh])\b[^>]*>(.*?)</\1\s*>""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
+
+    /** An HTML block that is only layout wrappers (`<div class="…">`, `</div>`): no rendered form. */
+    private val WRAPPER = Regex(
+        """(\s*</?(div|p|center|section|article|aside|figure|header|footer|main|nav)\b[^>]*>\s*)+""",
+        RegexOption.IGNORE_CASE,
+    )
+
+    /** A display-math line that only opens or closes an environment. */
+    private val ENVIRONMENT = Regex("""\\(begin|end)\{[^}]*\}(\{[^}]*\})?""")
+
+    /**
+     * A CSS colour → "#rrggbb". Named colours use readable mid tones; "ntred" and "ntgreen"
+     * (custom names some LaTeX templates define) count as red and green.
+     */
+    internal fun cssColor(raw: String): String? {
+        val v = raw.trim().lowercase()
+        if (v.startsWith("#")) {
+            val hex = v.substring(1)
+            return when {
+                hex.length == 6 && hex.all { it.isDigit() || it in 'a'..'f' } -> "#$hex"
+                hex.length == 3 && hex.all { it.isDigit() || it in 'a'..'f' } -> "#" + hex.map { "$it$it" }.joinToString("")
+                else -> null
+            }
+        }
+        return NAMED_COLORS[v] ?: NAMED_COLORS[v.removePrefix("nt")]
+    }
+
+    private val NAMED_COLORS = mapOf(
+        "red" to "#d32f2f", "green" to "#2e7d32", "blue" to "#1976d2", "gray" to "#808080", "grey" to "#808080",
+        "orange" to "#ef6c00", "purple" to "#7b1fa2", "violet" to "#7b1fa2", "magenta" to "#c2185b",
+        "brown" to "#795548", "cyan" to "#0097a7", "teal" to "#00796b", "olive" to "#827717",
+        "darkgray" to "#606060", "lightgray" to "#a0a0a0", "darkred" to "#b71c1c", "darkgreen" to "#1b5e20",
+        "darkblue" to "#0d47a1", "yellow" to "#f9a825", "pink" to "#d81b60",
+    )
 
     private val INLINE_MATH = Regex("""(?<![\\$])\$(?=\S)[^$\n]+(?<=\S)\$(?!\$)""")
 }

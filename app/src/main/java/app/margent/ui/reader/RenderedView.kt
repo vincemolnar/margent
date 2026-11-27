@@ -31,6 +31,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.BaselineShift
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -112,8 +113,10 @@ class RenderedAdapter(private val doc: LoadedDocument) : ViewAdapter {
         val code = block.kind == BlockKind.CODE || block.kind == BlockKind.HTML
         val listIndent = (ctx.listDepth * 18).dp
         val quoteIndent = (ctx.quoteDepth * 14).dp
-        val markerWidth = if (ctx.listDepth > 0) 22.dp else 0.dp
+        val footnote = ctx.footnote
+        val markerWidth = if (ctx.listDepth > 0 || footnote != null) 22.dp else 0.dp
         val spacing = when {
+            footnote != null -> 6.dp
             block.kind == BlockKind.HEADING -> if (ctx.headingLevel <= 2) 22.dp else 16.dp
             ctx.listDepth > 0 && ctx.listMarker != null -> 4.dp
             else -> 10.dp
@@ -128,6 +131,8 @@ class RenderedAdapter(private val doc: LoadedDocument) : ViewAdapter {
                 else -> type.titleSmall
             }.copy(fontWeight = FontWeight.SemiBold)
             code -> type.bodyMedium.copy(fontFamily = FontFamily.Monospace)
+            block.kind == BlockKind.MATH -> type.bodyLarge.copy(textAlign = TextAlign.Center, lineHeight = 1.6.em)
+            footnote != null -> type.bodyMedium.copy(lineHeight = 1.4.em)
             else -> type.bodyLarge.copy(lineHeight = 1.5.em)
         }.copy(color = if (block.kind == BlockKind.HTML) colors.onSurfaceVariant else colors.onSurface)
         val codeBg = colors.surfaceVariant
@@ -146,12 +151,13 @@ class RenderedAdapter(private val doc: LoadedDocument) : ViewAdapter {
             repeat(ctx.quoteDepth) {
                 Box(Modifier.width(14.dp).fillMaxHeight().drawBehind { drawRect(quoteBar, size = size.copy(width = 3.dp.toPx())) })
             }
-            if (ctx.listDepth > 0) {
+            if (ctx.listDepth > 0 || footnote != null) {
                 Box(Modifier.width(listIndent + markerWidth)) {
-                    val marker = when (ctx.task) {
-                        true -> "☑"
-                        false -> "☐"
-                        null -> ctx.listMarker.orEmpty()
+                    val marker = when {
+                        footnote != null -> footnote
+                        ctx.task == true -> "☑"
+                        ctx.task == false -> "☐"
+                        else -> ctx.listMarker.orEmpty()
                     }
                     if (marker.isNotEmpty()) {
                         Text(marker, Modifier.align(Alignment.TopEnd).padding(end = 6.dp), style = base, color = colors.onSurfaceVariant)

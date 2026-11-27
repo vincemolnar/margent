@@ -500,6 +500,7 @@ class ReaderViewModel(app: Application, private val documentId: Long) : AndroidV
         Sentence.Kind.IMAGE -> "Image"
         Sentence.Kind.HTML -> "HTML"
         Sentence.Kind.FRONT_MATTER -> "Front matter"
+        Sentence.Kind.MATH -> "Formula"
     }
 
     /** The sentence (and word) of the unit an annotation sits on, if it matches one. */

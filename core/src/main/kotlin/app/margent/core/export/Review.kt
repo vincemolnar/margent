@@ -130,6 +130,7 @@ object Review {
         BlockKind.CODE -> "Code block"
         BlockKind.IMAGE -> "Image"
         BlockKind.HTML -> "HTML block"
+        BlockKind.MATH -> "Formula"
         BlockKind.FRONT_MATTER -> "Front matter"
         else -> "Block"
     }

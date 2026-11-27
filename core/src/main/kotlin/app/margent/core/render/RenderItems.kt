@@ -43,7 +43,7 @@ object RenderItems {
         val out = ArrayList<RenderItem>()
         doc.blocks.forEachIndexed { i, b ->
             when (b.kind) {
-                BlockKind.PROSE, BlockKind.HEADING, BlockKind.CODE, BlockKind.HTML -> b.inline?.let { out += RenderItem.Text(i, b, it) }
+                BlockKind.PROSE, BlockKind.HEADING, BlockKind.CODE, BlockKind.HTML, BlockKind.MATH -> b.inline?.let { out += RenderItem.Text(i, b, it) }
                 BlockKind.TABLE -> b.rows.forEachIndexed { r, row ->
                     out += RenderItem.TableRow(i, r, r == 0, row.inlines, row.cells, row.source, r == b.rows.lastIndex)
                 }

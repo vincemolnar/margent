@@ -36,6 +36,8 @@ class DocumentBuilder(
             }
             BlockKind.CODE -> out += lineUnit(src, block, index, Sentence.Kind.CODE)
             BlockKind.HTML -> out += lineUnit(src, block, index, Sentence.Kind.HTML)
+            // Display math: one sentence, each formula line a word.
+            BlockKind.MATH -> if (block.lines.isNotEmpty()) out += lineUnit(src, block, index, Sentence.Kind.MATH)
             BlockKind.FRONT_MATTER -> out += lineUnit(src, block, index, Sentence.Kind.FRONT_MATTER).copy(rawOnly = true)
             BlockKind.IMAGE -> out += Sentence(block.source.start, block.source.end, emptyList(), Sentence.Kind.IMAGE, index)
             BlockKind.RULE -> Unit
@@ -43,7 +45,7 @@ class DocumentBuilder(
             BlockKind.TABLE -> for (row in block.rows) {
                 val span = trimmedRow(src, row.source)
                 if (span.isEmpty) continue
-                out += Sentence(span.start, span.end, row.cells.map { Word(it.start, it.end) }, Sentence.Kind.TABLE_ROW, index)
+                out += Sentence(span.start, span.end, row.cells.filter { !it.isEmpty }.map { Word(it.start, it.end) }, Sentence.Kind.TABLE_ROW, index)
             }
         }
     }
@@ -93,8 +95,23 @@ class DocumentBuilder(
     private fun blockWords(inline: InlineText, lang: String): List<Span> {
         val text = segmentationText(inline)
         val singles = inline.atoms.filter { it.isSingleWord }.map { it.rendered }
-        val icu = segmenter.words(text, lang).filter { w -> singles.none { it.overlaps(w) } }
+        // An atom glued to a word ("here[^3]", "foo`bar`") cuts the word; it does not swallow it.
+        val icu = segmenter.words(text, lang).flatMap { w -> cut(text, w, singles) }
         return mergeCompounds(text, (icu + singles).sortedBy { it.start })
+    }
+
+    /** [w] minus the [atoms] it overlaps; pieces without a letter or digit are dropped. */
+    private fun cut(text: String, w: Span, atoms: List<Span>): List<Span> {
+        val hits = atoms.filter { it.overlaps(w) }
+        if (hits.isEmpty()) return listOf(w)
+        val out = ArrayList<Span>()
+        var start = w.start
+        for (a in hits.sortedBy { it.start }) {
+            if (a.start > start) out += Span(start, a.start)
+            start = maxOf(start, a.end)
+        }
+        if (start < w.end) out += Span(start, w.end)
+        return out.filter { p -> (p.start until p.end).any { text[it].isLetterOrDigit() } }
     }
 
     /** Word units inside rendered [range], mapped to source tightly (markup is not part of a word). */
