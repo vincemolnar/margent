@@ -148,6 +148,17 @@ class ReAnchorerTest {
         assertTrue(found.startsWith("This sentence") && found.endsWith("in total."), "found '$found'")
     }
 
+    /** Seen on the emulator: a typo shortened a long quote and the fuzzy span took the next space. */
+    @Test
+    fun fuzzySpansAreTrimmed() {
+        val old = "The rollout starts in March. Every team migrates in one weekend. Support stays on call."
+        val new = "Added first. " + old.replace("migrates", "migrats")
+        val r = ReAnchorer.reAnchor(ann(old, "Every team migrates in one weekend."), new)
+        val found = new.substring(r.annotation.target.start, r.annotation.target.end)
+        assertEquals(found.trim(), found, "no leading or trailing whitespace: '$found'")
+        assertTrue(found.startsWith("Every team") && found.endsWith("weekend."), found)
+    }
+
     @Test
     fun goneTextIsOrphaned() {
         val old = "Keep this. Remove that entirely please. Keep too."

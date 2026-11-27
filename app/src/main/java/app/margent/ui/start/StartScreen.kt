@@ -36,6 +36,7 @@ fun StartScreen(
     onOpenRecent: (Long) -> Unit,
     onForget: (Long) -> Unit,
     onSettings: () -> Unit,
+    onImport: () -> Unit,
 ) {
     Column(Modifier.fillMaxSize().safeDrawingPadding().padding(horizontal = 20.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 16.dp)) {
@@ -47,6 +48,7 @@ fun StartScreen(
             Button(onClick = onOpenFile) { Text("Open file") }
             OutlinedButton(onClick = onFromClipboard) { Text("New from clipboard") }
         }
+        TextButton(onClick = onImport, modifier = Modifier.padding(top = 4.dp)) { Text("Import a review bundle (.zip)") }
         if (message != null) {
             Spacer(Modifier.size(12.dp))
             Text(message, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)

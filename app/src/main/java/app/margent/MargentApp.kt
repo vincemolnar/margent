@@ -3,6 +3,7 @@ package app.margent
 import android.app.Application
 import app.margent.data.AnnotationRepository
 import app.margent.data.DocumentRepository
+import app.margent.data.ExportService
 import app.margent.data.MargentDatabase
 import app.margent.segment.IcuSegmenter
 import app.margent.settings.SettingsStore
@@ -19,6 +20,7 @@ class MargentApp : Application() {
     val settings by lazy { SettingsStore(this) }
     val segmenter by lazy { IcuSegmenter() }
     val voiceSettings by lazy { VoiceSettings(this) }
+    val exports by lazy { ExportService(this, documents, annotations, database.documents()) }
     val clipPlayer by lazy { ClipPlayer() }
 
     /** Stops the voice take in progress, if any (the app went to the background). */

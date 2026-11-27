@@ -258,7 +258,7 @@ Each annotation stores both a position and a quote with context, so it survives 
 
 1. Text at `[start, end)` equals `exact` → keep.
 2. Exact occurrences of `exact` in the new text: pick the one whose surrounding text best matches `prefix`/`suffix`, ties broken by distance from the old `start`.
-3. Fuzzy: diff-match-patch `match_main` near the old `start` (threshold 0.4); for quotes over 32 characters, match the first and last 32 characters separately and take the span between.
+3. Fuzzy: diff-match-patch `match_main` near the old `start` (threshold 0.4); for quotes over 32 characters, match the first and last 32 characters separately and take the span between. A fuzzy span is trimmed of surrounding whitespace (a length change inside the quote can shift its edge by a character).
 4. Otherwise → orphaned: kept, listed under "Detached notes", exported with `"status": "orphaned"`.
 
 **Annotation ↔ unit matching.** A unit shows "has note" when an annotation's span equals the unit's span after trimming surrounding whitespace. A re-anchored span that no longer matches any unit is still drawn as an annotation highlight, but opens only from the Notes list. Tapping a unit always opens or creates the note for that exact unit.
@@ -358,7 +358,8 @@ margent-<docname>-<yyyyMMdd-HHmm>.zip
 - `start` / `end` count Unicode code points into `document.md`, as the W3C spec requires (convert from UTF-16 at export).
 - `prefix` / `suffix` are up to 32 code points each.
 - Items are sorted by `start`; orphaned items come last with no `TextPositionSelector`.
-- Fields not in the W3C vocabulary (`status`, `unit`, `transcript`, `document`, `generator.format`) are extensions; consumers that only know W3C ignore them.
+- Fields not in the W3C vocabulary (`status`, `unit`, `transcript`, `transcriptStatus`, `document`, `generator.format`) are extensions; consumers that only know W3C ignore them. `transcriptStatus` on a Sound body is `done` (default, omitted), `pending` or `failed`, so an import keeps pending clips pending.
+- The JSON Schema is `docs/margent-export-1.schema.json`; the export test validates every generated file against it.
 - Bump `margent-export/N` on any breaking change; never change the meaning of an existing field.
 
 **Import (v1).** Overflow → Import → pick a `margent-*.zip`:

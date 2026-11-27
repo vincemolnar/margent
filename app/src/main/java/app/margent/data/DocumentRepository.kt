@@ -144,6 +144,12 @@ class DocumentRepository(private val context: Context, private val dao: Document
         SaveResult.Saved(sha)
     }
 
+    /** The current text, without touching the row (no hash update, no recents). */
+    suspend fun peek(id: Long): String = withContext(Dispatchers.IO) {
+        val e = dao.byId(id) ?: throw OpenFailure("Document $id no longer exists")
+        decode(e.localPath?.let { File(it).readBytes() } ?: read(Uri.parse(e.uri)))
+    }
+
     /** SPEC.md → Per-document online switch. */
     suspend fun setAllowOnline(id: Long, allow: Boolean) = withContext(Dispatchers.IO) {
         dao.byId(id)?.let { dao.update(it.copy(allowOnlineStt = allow)) }

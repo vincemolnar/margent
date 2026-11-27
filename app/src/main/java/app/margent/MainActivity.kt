@@ -26,7 +26,10 @@ import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Text
+import android.widget.Toast
+import app.margent.ui.reader.ImportTargetDialog
 import app.margent.ui.reader.ReaderScreen
+import app.margent.ui.reader.rememberShareActions
 import app.margent.ui.reader.rememberVoiceHooks
 import app.margent.ui.settings.VoiceCheckScreen
 import app.margent.ui.settings.VoiceSettingsSection
@@ -69,6 +72,43 @@ class MainActivity : ComponentActivity() {
         if (uri != null) open { app.documents.openPicked(uri) }
     }
 
+    /** SPEC.md → Import (v1): pick a margent-*.zip. */
+    private val importBundle = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
+        if (uri != null) startImport(uri)
+    }
+
+    /** A bundle whose document is not known yet: the user picks the target. */
+    private val pendingImport = kotlinx.coroutines.flow.MutableStateFlow<app.margent.core.export.ImportBundle?>(null)
+
+    private fun startImport(uri: Uri) {
+        lifecycleScope.launch {
+            try {
+                val bundle = app.exports.read(uri)
+                val target = app.exports.findTarget(bundle)
+                if (target != null) finishImport(bundle, target.id) else pendingImport.value = bundle
+            } catch (e: Exception) {
+                Toast.makeText(this@MainActivity, e.message ?: "Cannot import this file", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    private fun finishImport(bundle: app.margent.core.export.ImportBundle, documentId: Long) {
+        pendingImport.value = null
+        lifecycleScope.launch {
+            try {
+                val r = app.exports.importInto(bundle, documentId)
+                Toast.makeText(
+                    this@MainActivity,
+                    "Imported: ${r.added} added, ${r.updated} updated, ${r.orphaned} detached, ${r.clips} clip(s)",
+                    Toast.LENGTH_LONG,
+                ).show()
+                nav.go(Screen.Reader(documentId))
+            } catch (e: Exception) {
+                Toast.makeText(this@MainActivity, e.message ?: "Import failed", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
@@ -92,6 +132,24 @@ class MainActivity : ComponentActivity() {
         val screen by nav.screen.collectAsStateWithLifecycle()
         val message by nav.message.collectAsStateWithLifecycle()
         val settings by app.settings.settings.collectAsStateWithLifecycle()
+        val pending by pendingImport.collectAsStateWithLifecycle()
+        pending?.let { bundle ->
+            val recents by app.documents.recent().collectAsStateWithLifecycle(emptyList())
+            ImportTargetDialog(
+                originalName = bundle.collection.document.originalName,
+                recents = recents,
+                hasSnapshot = bundle.snapshot != null,
+                onPick = { id -> finishImport(bundle, id) },
+                onOpenSnapshot = {
+                    lifecycleScope.launch {
+                        runCatching { app.exports.openSnapshot(bundle) }
+                            .onSuccess { id -> finishImport(bundle, id) }
+                            .onFailure { pendingImport.value = null }
+                    }
+                },
+                onDismiss = { pendingImport.value = null },
+            )
+        }
         when (val s = screen) {
             Screen.Start -> {
                 val recents by app.documents.recent().collectAsStateWithLifecycle(emptyList())
@@ -103,6 +161,7 @@ class MainActivity : ComponentActivity() {
                     onOpenRecent = { nav.go(Screen.Reader(it)) },
                     onForget = { id -> lifecycleScope.launch { app.documents.forget(id) } },
                     onSettings = { nav.go(Screen.Settings(Screen.Start)) },
+                    onImport = { importBundle.launch(ZIP_TYPES) },
                 )
             }
             is Screen.Reader -> {
@@ -112,6 +171,8 @@ class MainActivity : ComponentActivity() {
                     factory = ReaderViewModel.factory(application, s.documentId),
                 )
                 val online by vm.onlineAllowed.collectAsStateWithLifecycle()
+                val share = rememberShareActions(vm, s.documentId)
+                share.Dialogs()
                 ReaderScreen(
                     vm = vm,
                     settings = settings,
@@ -119,6 +180,9 @@ class MainActivity : ComponentActivity() {
                     onOpenSettings = { nav.go(Screen.Settings(s)) },
                     voice = rememberVoiceHooks(vm),
                     extraMenu = { close ->
+                        DropdownMenuItem(text = { Text("Share review…") }, onClick = { close(); share.review() })
+                        DropdownMenuItem(text = { Text("Export…") }, onClick = { close(); share.export() })
+                        DropdownMenuItem(text = { Text("Import…") }, onClick = { close(); importBundle.launch(ZIP_TYPES) })
                         DropdownMenuItem(
                             text = { Text((if (online) "✓ " else "✗ ") + "Allow online speech recognition") },
                             onClick = {
@@ -190,6 +254,7 @@ class MainActivity : ComponentActivity() {
 
     private companion object {
         val OPEN_TYPES = arrayOf("text/markdown", "text/x-markdown", "text/plain", "application/octet-stream")
+        val ZIP_TYPES = arrayOf("application/zip", "application/x-zip-compressed", "application/octet-stream")
     }
 }
 

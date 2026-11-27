@@ -109,8 +109,15 @@ object ReAnchorer {
             val best = hits.maxWith(compareBy<Int>({ contextScore(text, it, t) }, { -abs(it - t.start) }))
             return Result(anchored(a, text, best, best + t.exact.length), How.EXACT)
         }
-        // 3. Fuzzy.
-        fuzzy(text, t)?.let { span -> return Result(anchored(a, text, span.start, span.end), How.FUZZY) }
+        // 3. Fuzzy. A fuzzy span can be off by a character at either end; it never starts or
+        // ends with whitespace, as units do not.
+        fuzzy(text, t)?.let { span ->
+            var s = span.start
+            var e = span.end
+            while (s < e && text[s].isWhitespace()) s++
+            while (e > s && text[e - 1].isWhitespace()) e--
+            if (s < e) return Result(anchored(a, text, s, e), How.FUZZY)
+        }
         // 4. Orphaned.
         return Result(a.copy(status = AnchorStatus.ORPHANED), How.ORPHANED)
     }
