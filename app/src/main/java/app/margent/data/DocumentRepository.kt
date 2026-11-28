@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.provider.OpenableColumns
+import app.margent.core.media.DocumentBundle
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.withContext
@@ -19,10 +20,19 @@ import java.util.Locale
  * the last open or save: when it differs from the current one, the file changed outside the
  * app and its annotations need re-anchoring (SPEC.md → External edits).
  */
-class OpenedDocument(val entity: DocumentEntity, val text: String, val previousSha256: String) {
+class OpenedDocument(
+    val entity: DocumentEntity,
+    val text: String,
+    val previousSha256: String,
+    /** The unpacked zip this document came from, for its images; null for a single file. */
+    val bundle: BundleRef? = null,
+) {
     val isMarkdown: Boolean get() = !entity.displayName.lowercase().endsWith(".txt")
     val changedOutside: Boolean get() = previousSha256 != entity.contentSha256
 }
+
+/** A document unpacked from a zip: the folder [root] and the document's path inside it. */
+data class BundleRef(val root: File, val documentPath: String)
 
 /** Outcome of writing a document back (SPEC.md → Edit mode → Save). */
 sealed interface SaveResult {
@@ -46,16 +56,31 @@ class OpenFailure(message: String) : Exception(message)
 class DocumentRepository(private val context: Context, private val dao: DocumentDao) {
     private val resolver: ContentResolver get() = context.contentResolver
     private val docsDir = File(context.filesDir, "docs").apply { mkdirs() }
+    private val bundlesDir = File(docsDir, "bundles").apply { mkdirs() }
+
+    /** The bundle a document was unpacked into (docs/bundles/<key>/…), or null. */
+    fun bundleOf(e: DocumentEntity): BundleRef? {
+        val path = e.localPath?.let(::File)?.canonicalFile ?: return null
+        val base = bundlesDir.canonicalFile
+        val rel = runCatching { path.relativeTo(base).invariantSeparatorsPath }.getOrNull() ?: return null
+        if (rel.startsWith("..") || !rel.contains('/')) return null
+        val key = rel.substringBefore('/')
+        return BundleRef(File(base, key), rel.substringAfter('/'))
+    }
 
     fun recent(): Flow<List<DocumentEntity>> = dao.recent()
 
     suspend fun forget(id: Long) = withContext(Dispatchers.IO) {
-        dao.byId(id)?.localPath?.let { File(it).delete() }
+        dao.byId(id)?.let { e ->
+            val bundle = bundleOf(e)
+            if (bundle != null) bundle.root.deleteRecursively() else e.localPath?.let { File(it).delete() }
+        }
         dao.delete(id)
     }
 
     /** A document picked with ACTION_OPEN_DOCUMENT: persistable read/write permission is expected. */
     suspend fun openPicked(uri: Uri): Long = withContext(Dispatchers.IO) {
+        if (isZip(uri)) return@withContext openZip(read(uri), displayName(uri))
         val readWrite = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
         val canWrite = runCatching { resolver.takePersistableUriPermission(uri, readWrite) }.isSuccess
         if (!canWrite) runCatching { resolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
@@ -70,7 +95,8 @@ class DocumentRepository(private val context: Context, private val dao: Document
     suspend fun openReceived(uri: Uri): Long = withContext(Dispatchers.IO) {
         val name = displayName(uri)
         val type = runCatching { resolver.getType(uri) }.getOrNull()
-        if (!acceptable(name, type)) throw OpenFailure("Not a Markdown or text file: $name ($type)")
+        if (!acceptable(name, type)) throw OpenFailure("Not a Markdown, text, or zip file: $name ($type)")
+        if (isZip(uri)) return@withContext openZip(read(uri), name)
         val persisted = runCatching {
             resolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }.isSuccess
@@ -80,6 +106,63 @@ class DocumentRepository(private val context: Context, private val dao: Document
             val bytes = read(uri)
             importBytes(bytes, name)
         }
+    }
+
+    private fun isZip(uri: Uri): Boolean {
+        val head = runCatching { resolver.openInputStream(uri)?.use { s -> ByteArray(4).also { s.read(it) } } }.getOrNull() ?: return false
+        return DocumentBundle.isZip(head)
+    }
+
+    /**
+     * A zip with a Markdown document and its images (SPEC.md → Document sources → Zip): unpacked
+     * into docs/bundles/<hash of the zip>/; the same zip opened again is the same document.
+     * Edits go to the unpacked copy; the original zip is never written.
+     */
+    suspend fun openZip(bytes: ByteArray, zipName: String): Long = withContext(Dispatchers.IO) {
+        val key = sha256(bytes)
+        val uri = "zip:$key"
+        val now = System.currentTimeMillis()
+        dao.byUri(uri)?.takeIf { e -> e.localPath?.let { File(it).isFile } == true }?.let {
+            dao.update(it.copy(lastOpenedAt = now))
+            return@withContext it.id
+        }
+        val dir = File(bundlesDir, key)
+        dir.deleteRecursively()
+        val main = try {
+            DocumentBundle.unpack(bytes.inputStream(), dir)
+        } catch (e: java.io.IOException) {
+            dir.deleteRecursively()
+            throw OpenFailure("Cannot open $zipName: ${e.message}")
+        }
+        val doc = File(dir, main)
+        val sha = sha256(doc.readBytes())
+        dao.byUri(uri)?.let { dao.delete(it.id) }
+        dao.insert(DocumentEntity(uri = uri, displayName = doc.name, contentSha256 = sha, lastOpenedAt = now, localPath = doc.absolutePath))
+    }
+
+    /** A bundle from parts (an imported review's snapshot plus its images). */
+    suspend fun openFiles(name: String, text: String, files: Map<String, ByteArray>): Long = withContext(Dispatchers.IO) {
+        val out = java.io.ByteArrayOutputStream()
+        java.util.zip.ZipOutputStream(out).use { z ->
+            z.putNextEntry(java.util.zip.ZipEntry(safeName(name)))
+            z.write(text.toByteArray(Charsets.UTF_8))
+            z.closeEntry()
+            for ((path, bytes) in files) {
+                z.putNextEntry(java.util.zip.ZipEntry(path))
+                z.write(bytes)
+                z.closeEntry()
+            }
+        }
+        openZip(out.toByteArray(), name)
+    }
+
+    /** Save as for a zip document: a new zip with the edited text and the bundle's other files. */
+    suspend fun saveAsZip(id: Long, text: String, target: Uri): SaveResult = withContext(Dispatchers.IO) {
+        val e = dao.byId(id) ?: throw OpenFailure("Document $id no longer exists")
+        val bundle = bundleOf(e) ?: return@withContext SaveResult.NotWritable
+        val out = resolver.openOutputStream(target, "wt") ?: return@withContext SaveResult.NotWritable
+        out.use { DocumentBundle.pack(bundle.root, it, mapOf(bundle.documentPath to text.toByteArray(Charsets.UTF_8))) }
+        SaveResult.Saved(e.contentSha256)
     }
 
     /** Shared text without a file (EXTRA_TEXT), or "New from clipboard". */
@@ -94,7 +177,7 @@ class DocumentRepository(private val context: Context, private val dao: Document
         val sha = sha256(bytes)
         val updated = e.copy(lastOpenedAt = System.currentTimeMillis(), contentSha256 = sha)
         dao.update(updated)
-        OpenedDocument(updated, decode(bytes), e.contentSha256)
+        OpenedDocument(updated, decode(bytes), e.contentSha256, bundleOf(updated))
     }
 
     /**
@@ -201,11 +284,11 @@ class DocumentRepository(private val context: Context, private val dao: Document
         }.getOrNull() ?: uri.lastPathSegment?.substringAfterLast('/') ?: "document.md"
 
     companion object {
-        private val EXTENSIONS = listOf(".md", ".markdown", ".txt")
+        private val EXTENSIONS = listOf(".md", ".markdown", ".txt", ".zip")
 
         /** SPEC.md: octet-stream only when the display name has a text extension. */
         fun acceptable(name: String, type: String?): Boolean = when (type) {
-            "text/markdown", "text/x-markdown", "text/plain" -> true
+            "text/markdown", "text/x-markdown", "text/plain", "application/zip", "application/x-zip-compressed" -> true
             else -> EXTENSIONS.any { name.lowercase().endsWith(it) }
         }
 

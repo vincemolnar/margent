@@ -16,7 +16,8 @@ import org.intellij.markdown.parser.CancellationToken
 import org.intellij.markdown.parser.MarkdownParser as JbParser
 
 /** Blocks with source offsets, plus the markup spans of the whole source. */
-class ParsedSource(val blocks: List<Block>, val markup: List<Span>)
+/** Blocks, markup spans, and every image source the document refers to (for export). */
+class ParsedSource(val blocks: List<Block>, val markup: List<Span>, val images: List<String> = emptyList())
 
 /** Placeholder rendered for an inline image (U+FFFC OBJECT REPLACEMENT CHARACTER). */
 const val IMAGE_PLACEHOLDER = "￼"
@@ -32,10 +33,32 @@ object MarkdownParser {
         val fm = FrontMatter.find(source)
         val masked = if (fm == null) source else FrontMatter.mask(source, fm.whole)
         val tree = parser.buildMarkdownTreeFromString(masked as CharSequence)
-        val walker = Walker(source, definedLabels(tree, source))
+        val defs = definedLabels(tree, source)
+        val walker = Walker(source, defs)
         if (fm != null) walker.frontMatter(fm)
         walker.container(tree)
-        return ParsedSource(walker.blocks, normalise(walker.markup))
+        val images = (imageSources(tree, source, defs) + walker.htmlImages).distinct()
+        return ParsedSource(walker.blocks, normalise(walker.markup), images)
+    }
+
+    /** Destinations of all IMAGE nodes, inline or reference style, in document order. */
+    private fun imageSources(tree: ASTNode, src: String, defs: Map<String, String>): List<String> {
+        val out = ArrayList<String>()
+        fun walk(n: ASTNode) {
+            if (n.type.name == "IMAGE") imageSrc(n, src, defs)?.let { out += it } else n.children.forEach(::walk)
+        }
+        walk(tree)
+        return out
+    }
+
+    /** `![alt](dest)` or `![alt][label]` → dest (angle brackets removed); null if none. */
+    internal fun imageSrc(img: ASTNode, src: String, defs: Map<String, String>): String? {
+        val inner = img.children.flatMap { it.children }
+        inner.firstOrNull { it.type.name == "LINK_DESTINATION" }?.let {
+            return src.substring(it.startOffset, it.endOffset).trim().removePrefix("<").removeSuffix(">")
+        }
+        val label = inner.firstOrNull { it.type.name == "LINK_LABEL" } ?: inner.firstOrNull { it.type.name == "LINK_TEXT" }
+        return label?.let { defs[label(src.substring(it.startOffset, it.endOffset))] }?.takeIf { it.isNotEmpty() }
     }
 
     /** Labels of the link reference definitions (footnotes excluded): `[x]` is a link only if `x` is defined. */
@@ -78,6 +101,9 @@ object MarkdownParser {
 
     private class Walker(val src: String, val defs: Map<String, String>) {
         val blocks = ArrayList<Block>()
+
+        /** Sources of `<img>` HTML blocks (inline `<svg>` carries its own bytes). */
+        val htmlImages = ArrayList<String>()
         val markup = ArrayList<Span>()
 
         private fun mark(n: ASTNode) = markup.add(Span(n.startOffset, n.endOffset))
@@ -152,11 +178,20 @@ object MarkdownParser {
 
         private fun paragraph(n: ASTNode) {
             val meaningful = n.children.filter { it.type.name != "WHITE_SPACE" && it.type.name != "EOL" }
+            // A one-line inline <svg> is not an HTML block in CommonMark but a paragraph of tags.
+            val raw = src.substring(n.startOffset, n.endOffset)
+            if (SVG_BLOCK.matches(raw)) {
+                mark(n)
+                val title = SVG_TITLE.find(raw)?.groupValues?.get(1)?.trim()
+                blocks += Block(BlockKind.IMAGE, Span(n.startOffset, n.endOffset), context = takeContext { it.copy(alt = title ?: "SVG figure", src = raw.trim()) })
+                return
+            }
             if (meaningful.size == 1 && meaningful[0].type.name == "IMAGE") {
                 val img = meaningful[0]
                 val alt = img.children.flatMap { it.children }.firstOrNull { it.type.name == "LINK_TEXT" }
                     ?.let { src.substring(it.startOffset, it.endOffset).trim('[', ']') }
-                blocks += Block(BlockKind.IMAGE, Span(n.startOffset, n.endOffset), context = takeContext { it.copy(alt = alt) })
+                val imageSrc = imageSrc(img, src, defs)
+                blocks += Block(BlockKind.IMAGE, Span(n.startOffset, n.endOffset), context = takeContext { it.copy(alt = alt, src = imageSrc) })
                 return
             }
             // "[^3]: text" is a footnote definition: the label becomes the block's marker.
@@ -340,6 +375,24 @@ object MarkdownParser {
             val span = Span(n.startOffset, n.endOffset)
             val html = src.substring(span.start, span.end)
             // A lone <div class="…"> or </div> (Pandoc's wrappers) renders as nothing.
+            // An inline <svg> figure, or a lone <img src>: an image block like ![](...).
+            if (SVG_BLOCK.matches(html)) {
+                mark(n)
+                val title = SVG_TITLE.find(html)?.groupValues?.get(1)?.trim()
+                blocks += Block(BlockKind.IMAGE, span, context = takeContext { it.copy(alt = title ?: "SVG figure", src = html.trim()) })
+                return
+            }
+            IMG_BLOCK.matchEntire(html.trim())?.let { m ->
+                val attrs = m.groupValues[1]
+                val imgSrc = ATTR_SRC.find(attrs)?.groupValues?.get(1)
+                if (imgSrc != null) {
+                    mark(n)
+                    htmlImages += imgSrc
+                    val alt = ATTR_ALT.find(attrs)?.groupValues?.get(1)
+                    blocks += Block(BlockKind.IMAGE, span, context = takeContext { it.copy(alt = alt, src = imgSrc) })
+                    return
+                }
+            }
             if (WRAPPER.matches(html)) {
                 mark(n)
                 return
@@ -849,6 +902,15 @@ object MarkdownParser {
         """(\s*</?(div|p|center|section|article|aside|figure|header|footer|main|nav)\b[^>]*>\s*)+""",
         RegexOption.IGNORE_CASE,
     )
+
+    /** An HTML block that is one inline SVG (the figure's code itself). */
+    private val SVG_BLOCK = Regex("""\s*<svg\b[\s\S]*</svg>\s*""", RegexOption.IGNORE_CASE)
+    private val SVG_TITLE = Regex("""<title>([^<]*)</title>""", RegexOption.IGNORE_CASE)
+
+    /** An HTML block that is one `<img>` tag, perhaps inside `<p>`, `<figure>`, or `<div>`. */
+    private val IMG_BLOCK = Regex("""(?:<(?:p|figure|div)\b[^>]*>\s*)?<img\b([^>]*?)/?>(?:\s*</(?:p|figure|div)>)?""", RegexOption.IGNORE_CASE)
+    private val ATTR_SRC = Regex("""\bsrc\s*=\s*["']([^"']+)["']""", RegexOption.IGNORE_CASE)
+    private val ATTR_ALT = Regex("""\balt\s*=\s*["']([^"']*)["']""", RegexOption.IGNORE_CASE)
 
     /** A display-math line that only opens or closes an environment. */
     private val ENVIRONMENT = Regex("""\\(begin|end)\{[^}]*\}(\{[^}]*\})?""")

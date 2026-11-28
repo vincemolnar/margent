@@ -135,6 +135,8 @@ data class ExportOptions(
     val includeSnapshot: Boolean = true,
     val includeAudio: Boolean = true,
     val includeOrphaned: Boolean = true,
+    /** The document's images at their relative paths (SPEC.md → Export format). */
+    val includeImages: Boolean = true,
 )
 
 object Exporter {
@@ -232,8 +234,9 @@ object Exporter {
     }
 
     /**
-     * Writes the zip: annotations.json, the document snapshot, and each clip's audio from
-     * [audio] (null when a clip's file is missing).
+     * Writes the zip: annotations.json, the document snapshot, each clip's audio from
+     * [audio] (null when a clip's file is missing), and [images] (path relative to the
+     * snapshot → bytes) when the options include them.
      */
     fun writeZip(
         out: OutputStream,
@@ -241,6 +244,7 @@ object Exporter {
         source: String,
         clips: List<ExportClip>,
         options: ExportOptions,
+        images: Map<String, ByteArray> = emptyMap(),
         audio: (ExportClip) -> ByteArray?,
     ) {
         ZipOutputStream(out).use { zip ->
@@ -258,6 +262,16 @@ object Exporter {
                     if (c.annotationId !in exported) continue
                     val bytes = audio(c) ?: continue
                     zip.putNextEntry(ZipEntry(c.path))
+                    zip.write(bytes)
+                    zip.closeEntry()
+                }
+            }
+            if (options.includeImages && options.includeSnapshot) {
+                val reserved = setOf("annotations.json", collection.document.file)
+                for ((path, bytes) in images.toSortedMap()) {
+                    val safe = app.margent.core.media.ImageRef.normalize(path) ?: continue
+                    if (safe in reserved || safe.startsWith("audio/")) continue
+                    zip.putNextEntry(ZipEntry(safe))
                     zip.write(bytes)
                     zip.closeEntry()
                 }

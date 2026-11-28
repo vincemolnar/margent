@@ -23,6 +23,13 @@ class MargentApp : Application() {
     val exports by lazy { ExportService(this, documents, annotations, database.documents()) }
     val clipPlayer by lazy { ClipPlayer() }
 
+    /** Coil with SVG (SPEC.md → Images); no network fetcher is installed. */
+    val imageLoader by lazy {
+        coil3.ImageLoader.Builder(this)
+            .components { add(coil3.svg.SvgDecoder.Factory()) }
+            .build()
+    }
+
     /** Stops the voice take in progress, if any (the app went to the background). */
     @Volatile var stopActiveVoice: (() -> Unit)? = null
 

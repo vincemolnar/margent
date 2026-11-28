@@ -72,6 +72,8 @@ dependencies {
     implementation(libs.room.ktx)
     ksp(libs.room.compiler)
     implementation(libs.androidx.work.runtime)
+    implementation(libs.coil.compose)
+    implementation(libs.coil.svg)
 
     testImplementation(kotlin("test-junit5"))
 }

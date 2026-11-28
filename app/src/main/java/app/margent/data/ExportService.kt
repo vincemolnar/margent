@@ -11,6 +11,8 @@ import app.margent.core.export.Exporter
 import app.margent.core.export.ImportBundle
 import app.margent.core.export.Importer
 import app.margent.core.export.Review
+import app.margent.core.media.DocumentBundle
+import app.margent.core.media.ImageRef
 import app.margent.core.model.AnchorStatus
 import app.margent.core.model.Annotation
 import app.margent.core.model.Document
@@ -47,17 +49,30 @@ class ExportService(
         notes: List<Annotation>,
         clips: List<Clip>,
         options: ExportOptions,
+        images: Map<String, ByteArray> = emptyMap(),
     ): File = withContext(Dispatchers.IO) {
         val now = System.currentTimeMillis()
         val exported = exportClips(clips)
         val collection = Exporter.collection(source, name, language, appVersion, notes, exported, options, now)
         val file = File(dir, Exporter.zipName(name, now))
         file.outputStream().use { out ->
-            Exporter.writeZip(out, collection, source, exported, options) { c ->
+            Exporter.writeZip(out, collection, source, exported, options, images) { c ->
                 annotations.clipFile(c.annotationId, c.id).takeIf { it.exists() }?.readBytes()
             }
         }
         file
+    }
+
+    /**
+     * The document's images that live in its zip, by their path relative to the document
+     * (SPEC.md → Export: images); embedded and web images are not files and are left out.
+     */
+    suspend fun imageFiles(bundle: BundleRef?, sources: List<String>): Map<String, ByteArray> = withContext(Dispatchers.IO) {
+        if (bundle == null) return@withContext emptyMap()
+        sources.mapNotNull { src ->
+            val ref = ImageRef.parse(src) as? ImageRef.Local ?: return@mapNotNull null
+            DocumentBundle.resolve(bundle.root, bundle.documentPath, ref.path)?.let { ref.path to it.readBytes() }
+        }.toMap()
     }
 
     /** Copies [file] to a user-chosen [target] (ACTION_CREATE_DOCUMENT). */
@@ -112,7 +127,9 @@ class ExportService(
     /** Opens the bundled snapshot as an app-local document. */
     suspend fun openSnapshot(bundle: ImportBundle): Long {
         val text = bundle.snapshot ?: throw OpenFailure("This bundle has no document snapshot.")
-        return documents.openText(text, bundle.collection.document.originalName)
+        val name = bundle.collection.document.originalName
+        // With images, the snapshot opens as a zip document so that its figures resolve.
+        return if (bundle.files.isEmpty()) documents.openText(text, name) else documents.openFiles(name, text, bundle.files)
     }
 
     /** Steps 3–5 into document [documentId]: re-anchor, merge by id, copy audio. */

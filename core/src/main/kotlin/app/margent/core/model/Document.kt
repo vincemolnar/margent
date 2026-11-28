@@ -82,6 +82,8 @@ data class BlockContext(
     val task: Boolean? = null,
     /** Alt text of a block image. */
     val alt: String? = null,
+    /** Source of a block image as written (a path, a `data:` URI, or an inline `<svg>`'s text). */
+    val src: String? = null,
     /** Label of the footnote this block defines ("3" for `[^3]: …`); null otherwise. */
     val footnote: String? = null,
 )
@@ -123,6 +125,8 @@ class Document(
     /** Source spans that are markup only (quiet colour in the raw view). */
     val markup: List<Span>,
     val language: String,
+    /** Every image source the document refers to, in order (SPEC.md → Export: images). */
+    val images: List<String> = emptyList(),
 ) {
     /** Units of one view; the rendered view drops front matter. */
     fun sentencesFor(raw: Boolean): List<Sentence> = if (raw) sentences else sentences.filter { !it.rawOnly }

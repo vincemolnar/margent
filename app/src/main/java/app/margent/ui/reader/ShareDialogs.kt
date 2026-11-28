@@ -32,11 +32,12 @@ import app.margent.data.ExportService.ReviewFormat
 
 /** SPEC.md → Export → Trigger: options, then Share or Save to…. */
 @Composable
-fun ExportDialog(onDismiss: () -> Unit, onShare: (ExportOptions) -> Unit, onSaveTo: (ExportOptions) -> Unit) {
+fun ExportDialog(hasImages: Boolean, onDismiss: () -> Unit, onShare: (ExportOptions) -> Unit, onSaveTo: (ExportOptions) -> Unit) {
     var snapshot by remember { mutableStateOf(true) }
     var audio by remember { mutableStateOf(true) }
     var orphaned by remember { mutableStateOf(true) }
-    val options = ExportOptions(snapshot, audio, orphaned)
+    var images by remember { mutableStateOf(true) }
+    val options = ExportOptions(snapshot, audio, orphaned, includeImages = images)
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Export notes") },
@@ -45,6 +46,8 @@ fun ExportDialog(onDismiss: () -> Unit, onShare: (ExportOptions) -> Unit, onSave
                 Check("Include document snapshot", snapshot) { snapshot = it }
                 Check("Include audio", audio) { audio = it }
                 Check("Include detached notes", orphaned) { orphaned = it }
+                // Images travel with the snapshot (their paths are relative to it).
+                if (hasImages && snapshot) Check("Include images", images) { images = it }
             }
         },
         confirmButton = { TextButton(onClick = { onShare(options) }) { Text("Share") } },

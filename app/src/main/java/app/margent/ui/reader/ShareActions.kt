@@ -25,6 +25,13 @@ class ShareActions internal constructor() {
     internal var showExport by mutableStateOf(false)
     internal var showReview by mutableStateOf(false)
     internal var dialogs: @Composable () -> Unit = {}
+    internal var saveZip: () -> Unit = {}
+    internal var isZipDocument: () -> Boolean = { false }
+
+    /** A document opened from a zip: "Save as zip…" (SPEC.md → Editing a zip document). */
+    fun canSaveAsZip(): Boolean = isZipDocument()
+
+    fun saveAsZip() = saveZip()
 
     fun export() {
         showExport = true
@@ -60,12 +67,27 @@ fun rememberShareActions(vm: ReaderViewModel, documentId: Long): ShareActions {
 
     suspend fun zip(options: ExportOptions): File? {
         val doc = loaded() ?: return null
-        return context.app.exports.exportZip(documentId, doc.source, doc.title, doc.language, vm.annotations.value, vm.clips.value, options)
+        val images = context.app.exports.imageFiles(doc.bundle, doc.document?.images.orEmpty())
+        return context.app.exports.exportZip(documentId, doc.source, doc.title, doc.language, vm.annotations.value, vm.clips.value, options, images)
     }
+
+    val saveZipTo = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { uri ->
+        val doc = loaded()
+        if (uri != null && doc != null) {
+            scope.launch {
+                runCatching { context.app.documents.saveAsZip(documentId, doc.source, uri) }
+                    .onSuccess { Toast.makeText(context, "Saved as zip", Toast.LENGTH_SHORT).show() }
+                    .onFailure { Toast.makeText(context, it.message ?: "Could not save", Toast.LENGTH_LONG).show() }
+            }
+        }
+    }
+    actions.isZipDocument = { loaded()?.bundle != null }
+    actions.saveZip = { loaded()?.let { saveZipTo.launch(it.title.substringBeforeLast('.') + ".zip") } }
 
     actions.dialogs = {
         if (actions.showExport) {
             ExportDialog(
+                hasImages = loaded()?.document?.images?.isNotEmpty() == true,
                 onDismiss = { actions.showExport = false },
                 onShare = { options ->
                     actions.showExport = false

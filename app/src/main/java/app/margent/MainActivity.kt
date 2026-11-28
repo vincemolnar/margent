@@ -187,6 +187,7 @@ class MainActivity : ComponentActivity() {
                     extraMenu = { close ->
                         DropdownMenuItem(text = { Text("Share review…") }, onClick = { close(); share.review() })
                         DropdownMenuItem(text = { Text("Export…") }, onClick = { close(); share.export() })
+                        if (share.canSaveAsZip()) DropdownMenuItem(text = { Text("Save as zip…") }, onClick = { close(); share.saveAsZip() })
                         DropdownMenuItem(text = { Text("Import…") }, onClick = { close(); importBundle.launch(ZIP_TYPES) })
                         DropdownMenuItem(
                             text = { Text((if (online) "✓ " else "✗ ") + "Allow online speech recognition") },
@@ -258,7 +259,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private companion object {
-        val OPEN_TYPES = arrayOf("text/markdown", "text/x-markdown", "text/plain", "application/octet-stream")
+        val OPEN_TYPES = arrayOf("text/markdown", "text/x-markdown", "text/plain", "application/octet-stream", "application/zip", "application/x-zip-compressed")
         val ZIP_TYPES = arrayOf("application/zip", "application/x-zip-compressed", "application/octet-stream")
     }
 }

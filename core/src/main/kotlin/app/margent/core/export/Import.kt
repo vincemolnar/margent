@@ -11,8 +11,16 @@ import java.util.zip.ZipInputStream
 
 class ImportError(message: String) : Exception(message)
 
-/** A read export zip: the collection, the document snapshot (if included), and audio by path. */
-class ImportBundle(val collection: AnnotationCollection, val snapshot: String?, val audio: Map<String, ByteArray>)
+/**
+ * A read export zip: the collection, the document snapshot (if included), audio by path, and
+ * the remaining files by path (the document's images).
+ */
+class ImportBundle(
+    val collection: AnnotationCollection,
+    val snapshot: String?,
+    val audio: Map<String, ByteArray>,
+    val files: Map<String, ByteArray> = emptyMap(),
+)
 
 data class ImportedClip(
     val id: String,
@@ -55,8 +63,8 @@ object Importer {
             throw ImportError("annotations.json is not a Margent export: ${e.message}")
         }
         checkFormat(collection.generator.format)
-        files[collection.document.file]?.let { snapshot = String(it, Charsets.UTF_8).removePrefix("﻿") }
-        return ImportBundle(collection, snapshot, audio)
+        files.remove(collection.document.file)?.let { snapshot = String(it, Charsets.UTF_8).removePrefix("﻿") }
+        return ImportBundle(collection, snapshot, audio, files)
     }
 
     /** Step 1: refuse an unknown major version (SPEC.md: bump margent-export/N on breaking changes). */

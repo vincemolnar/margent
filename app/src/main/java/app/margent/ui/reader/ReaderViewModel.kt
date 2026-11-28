@@ -61,6 +61,8 @@ class LoadedDocument(
     val sentences: List<Sentence>,
     val language: String,
     val buildMs: Long,
+    /** Where images resolve (a document from a zip); null for a single file. */
+    val bundle: app.margent.data.BundleRef? = null,
 ) {
     val tooLarge: Boolean get() = document == null
     val title: String get() = entity.displayName
@@ -141,6 +143,7 @@ class ReaderViewModel(app: Application, private val documentId: Long) : AndroidV
                         sentences = doc?.sentencesFor(raw = true).orEmpty(),
                         language = doc?.language ?: override ?: "en",
                         buildMs = SystemClock.elapsedRealtime() - t0,
+                        bundle = opened.bundle,
                     )
                 }
                 if (opened.changedOutside) reAnchorAfterExternalEdit(opened.text)

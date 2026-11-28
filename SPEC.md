@@ -288,7 +288,7 @@ Three views of one source string: Rendered review, Raw review, and Edit. Switchi
 - **Inline HTML**: `<sup>`, `<sub>`, `<strong>`/`<b>`, `<em>`/`<i>`, `<code>`, `<s>`, `<a href>`, `<br>`, and `<span>` with `class="smallcaps"`, a `math` class, or a CSS `color` render as those styles, the tags as nothing. Named colours use readable mid tones; `nt`-prefixed names (`ntred`, `ntgreen`) count as the plain colour. Other tags stay visible in the quiet raw style.
 - **HTML tables** render like GFM tables. Only the outermost `<tr>`/`<td>`/`<th>` count; a nested table's cells become text inside its cell. Empty cells are kept, so columns line up. Column widths follow content: the square root of each column's longest cell text (2 to 60 characters).
 - **Footnotes**: a reference renders as a superscript label; a definition renders as a small paragraph with its label in the gutter. `[text]` is a link only when a definition for `text` exists; otherwise it stays as typed.
-- **Figures and images** (planned): SVG, from files next to the document or from a zip holding the `.md` and its SVGs. TikZ is not rendered on the device.
+- **Figures and images** (Coil 3 with `coil-svg`; no network module, so web images show a placeholder): a block image's source is a path relative to the document, a `data:` URI, an inline `<svg>` (an HTML block, or a one-line SVG paragraph), or a lone `<img src>` HTML block. Relative paths resolve only inside a document opened from a zip (unpacked into `files/docs/bundles/<sha of the zip>/`; the main document is the only `.md`, else the shallowest, README or index first; paths leaving the bundle are refused; at most 5,000 entries and 200 MB). Pictures sit on a white card (figures are often dark lines on transparency) with an expand button that opens a full-screen viewer (pinch-zoom 1–8× and pan, decoded at three screen widths). A non-image file referenced with image syntax (`![](models/x.kerml)`) is shown as a monospace listing of its text (up to 256 KB). Inline images keep their placeholder glyph. TikZ is not rendered on the device. Zips open from the picker, "Open with", and sharing; a zip document's overflow menu has "Save as zip…". Emulator check of the real test zip was interrupted (28 Nov 2026): the zip opens, figures not yet seen on screen.
 
 **Raw review.** The source text in the reading font (monospace optional), Markdown punctuation in a quieter colour, soft-wrapped. Same units, same highlights; a sentence's highlight covers its markup characters too.
 
@@ -510,6 +510,10 @@ Answered on 26 Nov 2026; the sections above already reflect them.
 | Math, HTML, footnotes | Rendered as styled text, no TeX engine (27 Nov 2026) |
 | Tables too wide for the screen | Cards per row or a grid that follows the selection, chosen in a setting; cards by default (27 Nov 2026) |
 | Figures | Later, as SVG, including a zip with the `.md` and its SVGs; no TikZ on the device (27 Nov 2026) |
+| Image sources | A zip with the `.md` and its images, and images embedded in the Markdown (inline `<svg>`, `data:` URIs); Open folder later (28 Nov 2026) |
+| Editing a zip document | Saves go to the app's unpacked copy; "Save as" writes a new zip with the edited `.md` and its images; the original zip is never rewritten (28 Nov 2026) |
+| Images in the review bundle | Included at their relative paths, behind an "Include images" export option, on by default (28 Nov 2026) |
+| Zooming into figures | An expand button on each image opens a full-screen viewer with pinch-zoom and pan (28 Nov 2026) |
 
 ## Sources
 

@@ -55,8 +55,8 @@ import app.margent.settings.ReaderSettings
 
 /**
  * SPEC.md → Rendered review: CommonMark + GFM drawn as a lazy list of items, each keeping an
- * exact map back to source. Tables are shown wrapped, never horizontally scrollable. Images
- * show a placeholder with their alt text (no folder access and no network permission).
+ * exact map back to source. Images come from the document's zip or the Markdown itself
+ * (ImageBlock); web images are not loaded (no network permission).
  */
 class RenderedAdapter(
     private val doc: LoadedDocument,
@@ -74,20 +74,7 @@ class RenderedAdapter(
             is RenderItem.Text -> TextItem(index, item, geometry, highlight)
             is RenderItem.TableRow -> RowItem(index, item, geometry, highlight)
             is RenderItem.Image -> BoxItem(index, item.source, BoxGeometry.Kind.IMAGE, 12.dp, geometry, highlight) {
-                Row(
-                    Modifier
-                        .fillMaxWidth()
-                        .height(96.dp)
-                        .background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(8.dp)),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        "🖼  " + (item.alt?.takeIf { it.isNotBlank() } ?: "Image"),
-                        Modifier.padding(horizontal = 16.dp),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        style = MaterialTheme.typography.bodyMedium,
-                    )
-                }
+                ImageBlock(item.src, item.alt, doc.bundle)
             }
             is RenderItem.Rule -> BoxItem(index, item.source, BoxGeometry.Kind.IMAGE, 12.dp, geometry, highlight) {
                 HorizontalDivider(Modifier.padding(vertical = 8.dp))

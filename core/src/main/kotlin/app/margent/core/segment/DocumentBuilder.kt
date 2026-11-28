@@ -23,7 +23,7 @@ class DocumentBuilder(
         val parsed = if (markdown) MarkdownParser.parse(source) else PlainTextParser.parse(source)
         val sentences = ArrayList<Sentence>()
         parsed.blocks.forEachIndexed { index, block -> units(source, block, index, lang, sentences) }
-        return Document(source, parsed.blocks, sentences, parsed.markup, lang)
+        return Document(source, parsed.blocks, sentences, parsed.markup, lang, parsed.images)
     }
 
     private fun units(src: String, block: Block, index: Int, lang: String, out: MutableList<Sentence>) {
