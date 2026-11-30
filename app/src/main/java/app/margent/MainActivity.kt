@@ -36,6 +36,7 @@ import app.margent.ui.settings.VoiceCheckScreen
 import app.margent.ui.settings.VoiceSettingsSection
 import app.margent.ui.reader.ReaderViewModel
 import app.margent.ui.settings.SettingsScreen
+import app.margent.ui.settings.TutorialSection
 import app.margent.ui.start.StartScreen
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -113,7 +114,12 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        if (savedInstanceState == null) handleIntent(intent)
+        if (savedInstanceState == null) {
+            handleIntent(intent)
+            // SPEC.md → Tutorial: on a plain launch, a pending tutorial opens the practice document.
+            val opensDocument = intent?.action in setOf(Intent.ACTION_VIEW, Intent.ACTION_SEND, Intent.ACTION_SEND_MULTIPLE)
+            if (!opensDocument && app.settings.settings.value.tutorialPending) openTutorial()
+        }
         setContent {
             val appearance by app.settings.settings.collectAsStateWithLifecycle()
             MargentTheme(appearance.theme) { Surface(Modifier.fillMaxSize()) { Root() } }
@@ -184,6 +190,8 @@ class MainActivity : ComponentActivity() {
                     onOpenSettings = { nav.go(Screen.Settings(s)) },
                     voice = rememberVoiceHooks(vm),
                     onSheetSide = { right -> app.settings.update { it.copy(sheetButtonsRight = right) } },
+                    tutorial = settings.tutorialPending && s.documentId == settings.tutorialDocId,
+                    onTutorialDone = { app.settings.update { it.copy(tutorialPending = false) } },
                     extraMenu = { close ->
                         DropdownMenuItem(text = { Text("Share review…") }, onClick = { close(); share.review() })
                         DropdownMenuItem(text = { Text("Export…") }, onClick = { close(); share.export() })
@@ -203,12 +211,28 @@ class MainActivity : ComponentActivity() {
                 BackHandler { nav.go(s.back) }
                 SettingsScreen(settings = settings, onChange = app.settings::update, onBack = { nav.go(s.back) }) {
                     VoiceSettingsSection(onVoiceCheck = { nav.go(Screen.VoiceCheck(s)) })
+                    TutorialSection(
+                        pending = settings.tutorialPending,
+                        onPending = { on -> app.settings.update { it.copy(tutorialPending = on) } },
+                        onStart = {
+                            app.settings.update { it.copy(tutorialPending = true) }
+                            openTutorial()
+                        },
+                    )
                 }
             }
             is Screen.VoiceCheck -> {
                 BackHandler { nav.go(s.back) }
                 VoiceCheckScreen(onBack = { nav.go(s.back) })
             }
+        }
+    }
+
+    /** Opens the bundled practice document (SPEC.md → Tutorial) and remembers its id. */
+    private fun openTutorial() = open {
+        val text = assets.open("tutorial.md").use { String(it.readBytes(), Charsets.UTF_8) }
+        app.documents.openText(text, "Margent tutorial.md").also { id ->
+            app.settings.update { it.copy(tutorialDocId = id) }
         }
     }
 

@@ -125,6 +125,9 @@ fun ReaderScreen(
     /** The note sheet's buttons were swiped to the right (true) or left (false). */
     onSheetSide: (Boolean) -> Unit = {},
     extraMenu: @Composable (close: () -> Unit) -> Unit = {},
+    /** SPEC.md → Tutorial: this is the practice document and the tutorial is pending. */
+    tutorial: Boolean = false,
+    onTutorialDone: () -> Unit = {},
 ) {
     val state by vm.state.collectAsStateWithLifecycle()
     val note by vm.note.collectAsStateWithLifecycle()
@@ -267,6 +270,24 @@ fun ReaderScreen(
             )
         }
         if (note == null && undo == null) MessageLine(message, Modifier.align(Alignment.BottomCenter))
+        if (tutorial && state is ReaderState.Ready) {
+            val sel by vm.selection.collectAsStateWithLifecycle()
+            TutorialOverlay(
+                signals = TutorialSignals(
+                    sentence = sel.sentence,
+                    wordMode = sel.wordMode,
+                    isRange = sel.isRange,
+                    noteOpen = note != null,
+                    voiceHeld = noteState == NoteState.VOICE_HELD,
+                    noteCount = annotations.size,
+                    rendered = rendered,
+                    notesListOpen = showNotes,
+                    rangeEnabled = settings.rangeSelection,
+                ),
+                onComplete = onTutorialDone,
+                modifier = Modifier.align(Alignment.TopCenter),
+            )
+        }
     }
 }
 

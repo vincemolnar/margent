@@ -311,6 +311,8 @@ Three views of one source string: Rendered review, Raw review, and Edit. Switchi
 
 **Size limits.** Smooth scrolling and selection up to 1 MB of source. Above that, open read-only in Raw review with a warning.
 
+**Tutorial.** A hands-on tutorial runs on a bundled practice document (`assets/tutorial.md`, opened as the app-local "Margent tutorial.md"). While it is pending (on by default), a plain launch (not "Open with" or a share) opens the practice document, and a card under the top bar shows one step at a time, advancing when the step's gesture is done: scroll (the selection moves two sentences), step words, tap for a note, save a note, dictate a note (with "Skip this step", since the microphone may be unavailable), switch to Raw and back, open and close the Notes list, select a range (or, with range selection off, where to switch it on), and Share review (Done). Finishing, or Skip after a confirmation, turns it off. Settings → Tutorial switches it back on and starts it at once. The card hides while the Notes list is open.
+
 **Reading position.** Each document remembers the source offset of the selected unit (`document.readingOffset`, written 0.8 s after the selection settles and when the reader closes). Opening the document again selects the unit at that offset and scrolls it to the focus line. The offset is a source position, so it survives Rendered/Raw switches; after an external edit it lands on whatever unit is now at that offset.
 
 **Crash safety.** Nothing the reviewer did is held only in memory.
@@ -535,7 +537,10 @@ Answered on 26 Nov 2026; the sections above already reflect them.
 | Range selection across blocks | Allowed (any run of consecutive units, e.g. a paragraph plus a table); in annotated Markdown a range note inside one paragraph stays inline, one crossing blocks goes to the end list with its line range and first and last lines (30 Nov 2026) |
 | Range selection setting | Off by default, switched on in Settings → Reading (30 Nov 2026) |
 | Range selection precision | Whole sentences at both ends (30 Nov 2026) |
-| Tutorial | A short overlay tutorial, on by default, off after completion, switchable back on in Settings until the next completion; design to be decided (30 Nov 2026) |
+| Tutorial | A short overlay tutorial, on by default, off after completion, switchable back on in Settings until the next completion (30 Nov 2026) |
+| Tutorial document | A built-in practice document bundled with the app, opened on first launch and from Settings (30 Nov 2026) |
+| Tutorial steps | Hands-on: each step waits until the gesture is performed on the sample; Skip always available (30 Nov 2026) |
+| Tutorial Skip | Skip (after a confirmation) counts as completion; Settings starts it again (30 Nov 2026) |
 | Reading position and crash safety | The reading position is remembered per document; note drafts and unsaved edits survive a crash (30 Nov 2026) |
 | Zooming into figures | An expand button on each image opens a full-screen viewer with pinch-zoom and pan (28 Nov 2026) |
 

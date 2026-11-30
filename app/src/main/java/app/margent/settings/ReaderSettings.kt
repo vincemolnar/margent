@@ -30,6 +30,10 @@ data class ReaderSettings(
     val theme: Theme = Theme.SYSTEM,
     /** Note sheet: Cancel / Delete / Save on the right (language on the left), or mirrored. */
     val sheetButtonsRight: Boolean = true,
+    /** SPEC.md → Tutorial: shown until completed or skipped; Settings turns it back on. */
+    val tutorialPending: Boolean = true,
+    /** The practice document's id once it was opened; -1 before. */
+    val tutorialDocId: Long = -1,
     /** SPEC.md → Range selection: a resting second finger expands the selection. */
     val rangeSelection: Boolean = false,
     /** How a table too wide for the screen is laid out (SPEC.md → Reading mode → Word mode). */
@@ -75,6 +79,8 @@ class SettingsStore(context: Context) {
         theme = runCatching { ReaderSettings.Theme.valueOf(prefs.getString("theme", "SYSTEM")!!) }.getOrDefault(ReaderSettings.Theme.SYSTEM),
         sheetButtonsRight = prefs.getBoolean("sheetButtonsRight", true),
         rangeSelection = prefs.getBoolean("rangeSelection", false),
+        tutorialPending = prefs.getBoolean("tutorialPending", true),
+        tutorialDocId = prefs.getLong("tutorialDocId", -1),
         wideTables = runCatching { ReaderSettings.WideTables.valueOf(prefs.getString("wideTables", "CARDS")!!) }.getOrDefault(ReaderSettings.WideTables.CARDS),
     )
 
@@ -95,6 +101,8 @@ class SettingsStore(context: Context) {
             .putBoolean("sheetButtonsRight", s.sheetButtonsRight)
             .putString("wideTables", s.wideTables.name)
             .putBoolean("rangeSelection", s.rangeSelection)
+            .putBoolean("tutorialPending", s.tutorialPending)
+            .putLong("tutorialDocId", s.tutorialDocId)
             .apply()
         _settings.value = read()
     }
