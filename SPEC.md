@@ -134,6 +134,13 @@ This gives every sentence a slice of scroll proportional to its length on that l
   - **Cards** (default): one card per row; the first cell is the card's title, and each other non-empty cell is a line "column header: value". The header row is a card listing the column names. Units are unchanged (row = sentence, cell = word).
   - **Grid that follows the selection**: the grid at its natural width, first column pinned; it starts at the first columns and pans sideways by itself (animated) whenever the selected cell is out of view, all rows of the table together.
 
+**Range selection** (Settings → Reading, off by default).
+
+- While one finger scrolls or steps words, a second finger that touches the screen and stays still (within twice the touch slop) holds a range: the sentence selected when it landed is the anchor, and from then on the selection is every sentence from the anchor to the sentence on the focus line (or the word-step position), in either direction. Ranges are whole sentences at both ends and may cross blocks (a paragraph and the table after it).
+- When the resting finger lifts, the range stays selected and frozen: tap opens a note on the whole range, long press a voice note. The next ordinary drag collapses it to the sentence at the range's moving end, and reading continues from there.
+- A resting finger that moves (two-finger scroll or pinch) ends the hold. A gesture in which a range was held never also counts as a tap or long press.
+- A range note is a SENTENCE-kind annotation whose span covers several sentences; the sheet shows "N sentences". In annotated Markdown, a range note inside one paragraph or heading is inline; one that crosses blocks goes to the end list as a "Passage" with its line range, first line, and last line.
+
 **Taps.**
 
 - Tap (no movement past slop, released before the long-press timeout, and not the touch that stopped a fling) → keyboard note on the selected unit.
@@ -524,6 +531,11 @@ Answered on 26 Nov 2026; the sections above already reflect them.
 | Image sources | A zip with the `.md` and its images, and images embedded in the Markdown (inline `<svg>`, `data:` URIs); Open folder later (28 Nov 2026) |
 | Editing a zip document | Saves go to the app's unpacked copy; "Save as" writes a new zip with the edited `.md` and its images; the original zip is never rewritten (28 Nov 2026) |
 | Images in the review bundle | Included at their relative paths, behind an "Include images" export option, on by default (28 Nov 2026) |
+| Range selection: after the resting finger lifts | The range stays selected; tap = note on it, long press = voice note; the next ordinary scroll collapses it (30 Nov 2026) |
+| Range selection across blocks | Allowed (any run of consecutive units, e.g. a paragraph plus a table); in annotated Markdown a range note inside one paragraph stays inline, one crossing blocks goes to the end list with its line range and first and last lines (30 Nov 2026) |
+| Range selection setting | Off by default, switched on in Settings → Reading (30 Nov 2026) |
+| Range selection precision | Whole sentences at both ends (30 Nov 2026) |
+| Tutorial | A short overlay tutorial, on by default, off after completion, switchable back on in Settings until the next completion; design to be decided (30 Nov 2026) |
 | Reading position and crash safety | The reading position is remembered per document; note drafts and unsaved edits survive a crash (30 Nov 2026) |
 | Zooming into figures | An expand button on each image opens a full-screen viewer with pinch-zoom and pan (28 Nov 2026) |
 

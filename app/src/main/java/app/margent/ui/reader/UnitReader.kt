@@ -39,7 +39,10 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.input.pointer.PointerEvent
 import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerId
+import androidx.compose.ui.input.pointer.changedToDown
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -138,8 +141,17 @@ fun UnitReader(
     val fade = remember { Animatable(1f) }
     val highlight = remember(doc) {
         HighlightState(
-            sentence = { sel -> sentences.getOrNull(sel.sentence)?.span },
-            word = { sel -> sel.word?.let { p -> sentences.getOrNull(p.sentence)?.words?.getOrNull(p.word)?.span } },
+            sentence = { sel ->
+                if (sel.isRange) {
+                    val a = sentences.getOrNull(sel.first)
+                    val b = sentences.getOrNull(sel.last)
+                    if (a != null && b != null) Span(a.start, b.end) else null
+                } else {
+                    sentences.getOrNull(sel.sentence)?.span
+                }
+            },
+            // A range is whole sentences (SPEC.md → Range selection): no word highlight inside it.
+            word = { sel -> if (sel.isRange) null else sel.word?.let { p -> sentences.getOrNull(p.sentence)?.words?.getOrNull(p.word)?.span } },
         )
     }
     highlight.fade = { fade.value }
@@ -317,12 +329,45 @@ fun UnitReader(
                         var total = Offset.Zero
                         var longPressed = false
                         val downAt = down.uptimeMillis
+                        // SPEC.md → Range selection: a second finger resting while this one drags.
+                        var restId: PointerId? = null
+                        var restStart = Offset.Zero
+                        var primaryGone = false
+                        var vertical = false
+
+                        fun watchOthers(event: PointerEvent) {
+                            for (c in event.changes) {
+                                if (c.id == down.id) continue
+                                if (c.id == restId) {
+                                    val moved = (c.position - restStart).getDistance() > 2 * slop
+                                    if (!c.pressed || moved) {
+                                        vm.endRange()
+                                        restId = null
+                                    }
+                                } else if (restId == null && c.changedToDown() && axis != null && !primaryGone &&
+                                    s.rangeSelection && !currentNoteOpen && sentences.isNotEmpty()
+                                ) {
+                                    restId = c.id
+                                    restStart = c.position
+                                    vm.beginRange()
+                                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                }
+                            }
+                        }
+
                         while (true) {
                             val event = if (axis == null && !longPressed) {
                                 val remaining = longPressMs - (android.os.SystemClock.uptimeMillis() - downAt)
                                 if (remaining > 0) withTimeoutOrNull(remaining) { awaitPointerEvent(PointerEventPass.Initial) } else null
                             } else {
                                 awaitPointerEvent(PointerEventPass.Initial)
+                            }
+                            if (event != null) watchOthers(event)
+                            // After a vertical drag (the list scrolls by itself) or once the dragging
+                            // finger lifted, only the resting finger is watched, until all lift.
+                            if (event != null && (vertical || primaryGone)) {
+                                if (event.changes.none { it.pressed }) break
+                                continue
                             }
                             if (event == null) {
                                 // Long-press timeout with no movement: voice note while held.
@@ -347,7 +392,9 @@ fun UnitReader(
                                     val up = final.changes.firstOrNull { it.id == down.id }
                                     if (up == null || !up.isConsumed) currentOnTap()
                                 }
-                                break
+                                if (restId == null) break
+                                primaryGone = true
+                                continue
                             }
                             if (longPressed) {
                                 // Movement after the long press fires is ignored.
@@ -358,6 +405,8 @@ fun UnitReader(
                             total += delta
                             if (axis == null) {
                                 axis = DragClassifier.classify(total.x, total.y, slop)
+                                // The first ordinary drag after a range collapses it (SPEC.md → Range selection).
+                                if (axis != null) vm.collapseRange()
                                 when (axis) {
                                     DragAxis.HORIZONTAL -> {
                                         if (currentNoteOpen || sentences.isEmpty()) break
@@ -379,7 +428,9 @@ fun UnitReader(
                                     }
                                     DragAxis.VERTICAL -> {
                                         vm.exitWordMode()
-                                        break
+                                        // Keep watching (without consuming) for a resting second finger.
+                                        vertical = true
+                                        continue
                                     }
                                     null -> continue
                                 }

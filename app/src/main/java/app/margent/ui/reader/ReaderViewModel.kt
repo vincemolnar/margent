@@ -96,8 +96,16 @@ data class NoteDraft(
 )
 
 /** The selection is a pure function of scroll (sentence mode) or of drag steps (word mode). */
-data class Selection(val sentence: Int = -1, val word: WordPos? = null) {
+data class Selection(
+    val sentence: Int = -1,
+    val word: WordPos? = null,
+    /** SPEC.md → Range selection: the anchor sentence; the range is anchor..sentence, whole sentences. */
+    val anchor: Int? = null,
+) {
     val wordMode: Boolean get() = word != null
+    val isRange: Boolean get() = anchor != null
+    val first: Int get() = if (anchor == null) sentence else minOf(anchor, sentence)
+    val last: Int get() = if (anchor == null) sentence else maxOf(anchor, sentence)
 }
 
 class ReaderViewModel(app: Application, private val documentId: Long) : AndroidViewModel(app) {
@@ -209,8 +217,36 @@ class ReaderViewModel(app: Application, private val documentId: Long) : AndroidV
     /** The reading cursor moved into [sentence] after [scrollPos] px of scroll. */
     fun onCursor(scrollPos: Float, sentence: Int) {
         if (sentence < 0 || _selection.value.wordMode || _noteState.value.inNoteMode) return
+        val cur = _selection.value
+        if (cur.isRange && !rangeHeld) return // a frozen range ignores scrolling until collapsed
         val selected = hysteresis.update(scrollPos, sentence)
-        if (selected != _selection.value.sentence) _selection.value = Selection(selected)
+        if (selected != cur.sentence) _selection.value = Selection(selected, anchor = cur.anchor)
+    }
+
+    // ── Range selection (SPEC.md → Range selection) ──────────────────────────
+
+    /** A resting finger is down: scrolling moves the range's free end. */
+    private var rangeHeld = false
+
+    /** A second finger came to rest: the current sentence becomes the anchor. */
+    fun beginRange() {
+        val cur = _selection.value
+        if (cur.sentence < 0 || _noteState.value.inNoteMode) return
+        rangeHeld = true
+        if (!cur.isRange) _selection.value = cur.copy(anchor = cur.sentence)
+    }
+
+    /** The resting finger lifted (or moved): the range stays, frozen. */
+    fun endRange() {
+        rangeHeld = false
+    }
+
+    /** A new ordinary drag: a frozen range collapses to its moving end. */
+    fun collapseRange() {
+        val cur = _selection.value
+        if (!cur.isRange || rangeHeld) return
+        _selection.value = Selection(cur.sentence, cur.word)
+        hysteresis.reset(cur.sentence)
     }
 
     /**
@@ -220,8 +256,10 @@ class ReaderViewModel(app: Application, private val documentId: Long) : AndroidV
      */
     fun settleCursor(sentence: Int) {
         if (sentence < 0 || _selection.value.wordMode || _noteState.value.inNoteMode) return
+        val cur = _selection.value
+        if (cur.isRange && !rangeHeld) return
         hysteresis.reset(sentence)
-        if (sentence != _selection.value.sentence) _selection.value = Selection(sentence)
+        if (sentence != cur.sentence) _selection.value = Selection(sentence, anchor = cur.anchor)
     }
 
     // ── Word mode ────────────────────────────────────────────────────────────
@@ -235,7 +273,7 @@ class ReaderViewModel(app: Application, private val documentId: Long) : AndroidV
         var pos = current.word ?: WordStepper.enter(s, startSentence, forward = steps > 0)
         val remaining = if (current.word == null) steps - (if (steps > 0) 1 else -1) else steps
         pos = WordStepper.steps(s, pos, remaining)
-        _selection.value = Selection(pos.sentence, pos)
+        _selection.value = Selection(pos.sentence, pos, anchor = current.anchor.takeIf { rangeHeld })
         return pos.sentence != current.sentence
     }
 
@@ -243,7 +281,7 @@ class ReaderViewModel(app: Application, private val documentId: Long) : AndroidV
     fun exitWordMode() {
         val current = _selection.value
         if (!current.wordMode || _noteState.value.inNoteMode) return
-        _selection.value = Selection(current.sentence)
+        _selection.value = Selection(current.sentence, anchor = current.anchor)
         hysteresis.reset(current.sentence)
     }
 
@@ -253,9 +291,14 @@ class ReaderViewModel(app: Application, private val documentId: Long) : AndroidV
         if (s >= 0) hysteresis.reset(s)
     }
 
-    /** Selects a unit directly (Notes list), in word mode when [word] is given. */
-    fun select(sentence: Int, word: Int?) {
-        _selection.value = if (word == null) Selection(sentence) else Selection(sentence, WordPos(sentence, word))
+    /** Selects a unit directly (Notes list), in word mode when [word] is given; [last] > [sentence] selects a range. */
+    fun select(sentence: Int, word: Int?, last: Int = sentence) {
+        rangeHeld = false
+        _selection.value = when {
+            word != null -> Selection(sentence, WordPos(sentence, word))
+            last > sentence -> Selection(last, anchor = sentence)
+            else -> Selection(sentence)
+        }
         hysteresis.reset(sentence)
     }
 
@@ -289,8 +332,13 @@ class ReaderViewModel(app: Application, private val documentId: Long) : AndroidV
     /** The unit under the selection, as an annotation target, or null when nothing is selected. */
     private fun selectedTarget(doc: LoadedDocument): Pair<AnnotationTarget, String>? {
         val sel = _selection.value
+        if (sel.isRange && sel.first != sel.last) {
+            val a = doc.sentences.getOrNull(sel.first) ?: return null
+            val b = doc.sentences.getOrNull(sel.last) ?: return null
+            return AnnotationTarget.of(doc.source, UnitKind.SENTENCE, a.start, b.end) to "${sel.last - sel.first + 1} sentences"
+        }
         val s = doc.sentences.getOrNull(sel.sentence) ?: return null
-        val word = sel.word?.takeIf { it.word >= 0 }?.let { s.words.getOrNull(it.word) }
+        val word = sel.word?.takeIf { it.word >= 0 && !sel.isRange }?.let { s.words.getOrNull(it.word) }
         return if (word != null) {
             AnnotationTarget.of(doc.source, UnitKind.WORD, word.start, word.end) to "Word"
         } else {
@@ -568,6 +616,13 @@ class ReaderViewModel(app: Application, private val documentId: Long) : AndroidV
         } else {
             idx to null
         }
+    }
+
+    /** The last sentence a sentence-kind note covers (a range note covers several). */
+    fun lastSentenceOf(a: Annotation): Int? {
+        val doc = (_state.value as? ReaderState.Ready)?.doc ?: return null
+        if (a.target.unitKind != UnitKind.SENTENCE || a.target.end <= a.target.start) return null
+        return app.margent.core.cursor.sentenceAt(doc.sentences, a.target.end - 1)
     }
 
     // ── External edits and edit mode (SPEC.md → Edit mode, External edits) ────

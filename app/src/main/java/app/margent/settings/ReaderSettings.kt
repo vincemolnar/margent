@@ -30,6 +30,8 @@ data class ReaderSettings(
     val theme: Theme = Theme.SYSTEM,
     /** Note sheet: Cancel / Delete / Save on the right (language on the left), or mirrored. */
     val sheetButtonsRight: Boolean = true,
+    /** SPEC.md → Range selection: a resting second finger expands the selection. */
+    val rangeSelection: Boolean = false,
     /** How a table too wide for the screen is laid out (SPEC.md → Reading mode → Word mode). */
     val wideTables: WideTables = WideTables.CARDS,
 ) {
@@ -72,6 +74,7 @@ class SettingsStore(context: Context) {
         noteColor = prefs.getInt("noteColor", 0),
         theme = runCatching { ReaderSettings.Theme.valueOf(prefs.getString("theme", "SYSTEM")!!) }.getOrDefault(ReaderSettings.Theme.SYSTEM),
         sheetButtonsRight = prefs.getBoolean("sheetButtonsRight", true),
+        rangeSelection = prefs.getBoolean("rangeSelection", false),
         wideTables = runCatching { ReaderSettings.WideTables.valueOf(prefs.getString("wideTables", "CARDS")!!) }.getOrDefault(ReaderSettings.WideTables.CARDS),
     )
 
@@ -91,6 +94,7 @@ class SettingsStore(context: Context) {
             .putString("theme", s.theme.name)
             .putBoolean("sheetButtonsRight", s.sheetButtonsRight)
             .putString("wideTables", s.wideTables.name)
+            .putBoolean("rangeSelection", s.rangeSelection)
             .apply()
         _settings.value = read()
     }

@@ -46,6 +46,8 @@ object Review {
 
     private fun firstLine(text: String) = text.lineSequence().firstOrNull { it.isNotBlank() }?.trim().orEmpty().take(120)
 
+    private fun lastLine(text: String) = text.lineSequence().lastOrNull { it.isNotBlank() }?.trim().orEmpty().take(120)
+
     /**
      * Annotated Markdown: notes inline in prose blocks (paragraphs, headings, list items,
      * blockquotes); notes on tables, code, images and HTML in a final "Notes on blocks" list;
@@ -63,13 +65,18 @@ object Review {
         val anchored = annotations.filter { it.status == AnchorStatus.ANCHORED && it.target.end <= src.length }
         val detached = annotations.filter { it.status == AnchorStatus.ORPHANED }
 
-        fun blockKind(a: Annotation): BlockKind? = doc.blocks.firstOrNull { b ->
+        fun blockOf(a: Annotation) = doc.blocks.firstOrNull { b ->
             a.target.start >= b.source.start && a.target.start < maxOf(b.source.end, b.source.start + 1)
-        }?.kind
+        }
+
+        fun blockKind(a: Annotation): BlockKind? = blockOf(a)?.kind
+
+        // A range note (SPEC.md → Range selection) that runs past the end of its first block.
+        fun crossesBlocks(a: Annotation): Boolean = blockOf(a)?.let { a.target.end > it.source.end } ?: false
 
         val prose = setOf(BlockKind.PROSE, BlockKind.HEADING)
-        val inline = anchored.filter { blockKind(it) in prose }
-        val onBlocks = anchored.filter { blockKind(it) !in prose }
+        val inline = anchored.filter { blockKind(it) in prose && !crossesBlocks(it) }
+        val onBlocks = anchored.filter { blockKind(it) !in prose || crossesBlocks(it) }
 
         // Inline insertions, applied right to left so offsets stay valid. At one offset the
         // text must read: closer (rank 0), sentence comment (1), opener (2). Each insert lands
@@ -113,7 +120,11 @@ object Review {
                     val from = lineOf(src, a.target.start)
                     val to = lineOf(src, a.target.end - 1)
                     val lines = if (from == to) "line $from" else "lines $from–$to"
-                    appendLine("- ${kindName(blockKind(a))}, $lines, starting “${firstLine(a.target.exact)}”: ${noteText(a, voice[a.id])}")
+                    if (crossesBlocks(a)) {
+                        appendLine("- Passage, $lines, from “${firstLine(a.target.exact)}” to “${lastLine(a.target.exact)}”: ${noteText(a, voice[a.id])}")
+                    } else {
+                        appendLine("- ${kindName(blockKind(a))}, $lines, starting “${firstLine(a.target.exact)}”: ${noteText(a, voice[a.id])}")
+                    }
                 }
             }
             if (detached.isNotEmpty()) {

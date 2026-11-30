@@ -155,6 +155,22 @@ class ReviewTest {
     }
 
     @Test
+    fun rangeNotesInlineWithinAParagraphListedAcrossBlocks() {
+        val doc = builder.build(src, true, "en")
+        val inPara = ann(src, "The rollout starts in March. Every team migrates in one weekend.", "Two claims.", id = "00000000-0000-0000-0000-000000000011")
+        val start = src.indexOf("Support stays")
+        val across = Annotation(
+            "00000000-0000-0000-0000-000000000012",
+            AnnotationTarget.of(src, UnitKind.SENTENCE, start, src.trimEnd().length),
+            "Merge these.", "en", AnchorStatus.ANCHORED, 0, 0,
+        )
+        val out = Review.annotated(doc, "plan.md", "t", listOf(inPara, across), emptyMap(), null)
+        assertTrue("{==The rollout starts in March. Every team migrates in one weekend.==}{>>Two claims.<<}" in out, out)
+        assertTrue("- Passage, lines 1–5, from “Support stays on call.” to “| 1 | 2 |”: Merge these." in out, out)
+        assertTrue("{==Support" !in out, out)
+    }
+
+    @Test
     fun wordInsideANotedSentence() {
         val doc = builder.build(src, true, "en")
         val s = ann(src, "Every team migrates in one weekend.", "Stage it.", id = "00000000-0000-0000-0000-000000000001")

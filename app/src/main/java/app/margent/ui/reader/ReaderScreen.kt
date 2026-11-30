@@ -244,7 +244,7 @@ fun ReaderScreen(
                     showNotes = false
                     val unit = vm.unitOf(a)
                     if (unit != null && a.status == AnchorStatus.ANCHORED) {
-                        vm.select(unit.first, unit.second)
+                        vm.select(unit.first, unit.second, vm.lastSentenceOf(a) ?: unit.first)
                         focusRequest = unit
                     } else {
                         vm.openExisting(a)

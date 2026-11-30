@@ -62,6 +62,10 @@ fun SettingsScreen(
         )
         Toggle("Drag left for the next word (like turning a page)", settings.leftIsForward) { v -> onChange { it.copy(leftIsForward = v) } }
         Toggle("Haptic tick per word step", settings.wordHaptics) { v -> onChange { it.copy(wordHaptics = v) } }
+        Toggle(
+            "Range selection: while scrolling, rest a second finger on the screen to select every sentence from there on",
+            settings.rangeSelection,
+        ) { v -> onChange { it.copy(rangeSelection = v) } }
         Toggle("Monospace font in the raw view", settings.rawMonospace) { v -> onChange { it.copy(rawMonospace = v) } }
 
         Section("Sentence splitting")
