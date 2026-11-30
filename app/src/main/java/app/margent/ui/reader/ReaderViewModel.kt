@@ -47,6 +47,11 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.map
+import app.margent.data.DraftStore
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.UUID
@@ -150,7 +155,23 @@ class ReaderViewModel(app: Application, private val documentId: Long) : AndroidV
                 val previous = (_state.value as? ReaderState.Ready)?.doc
                 _onlineAllowed.value = loaded.entity.allowOnlineStt
                 currentSha = loaded.entity.contentSha256
+                // SPEC.md → Reading position: the first open resumes where reading stopped.
+                val first = previous == null && !persistenceStarted
+                if (first && pendingCursor == null && loaded.entity.readingOffset >= 0 && loaded.sentences.isNotEmpty()) {
+                    val idx = app.margent.core.cursor.sentenceAt(loaded.sentences, loaded.entity.readingOffset)
+                    _selection.value = Selection(idx)
+                    hysteresis.reset(idx)
+                }
+                val restoredNote = if (first) restoreNoteDraft(loaded) else null
                 _state.value = ReaderState.Ready(loaded)
+                if (first) {
+                    restoredNote?.let { draft ->
+                        startDraft(draft, restored = true)
+                        transition(NoteEvent.TAP_UNIT)
+                    }
+                    restoreEditDraft(loaded)
+                    startPersistence()
+                }
                 pendingCursor?.let { at ->
                     pendingCursor = null
                     if (loaded.sentences.isNotEmpty()) {
@@ -298,13 +319,15 @@ class ReaderViewModel(app: Application, private val documentId: Long) : AndroidV
         transition(NoteEvent.TAP_UNIT)
     }
 
-    private fun startDraft(draft: NoteDraft) {
+    /** [restored]: a draft recovered after a crash keeps its own clip list (it may hold new takes). */
+    private fun startDraft(draft: NoteDraft, restored: Boolean = false) {
         _undo.value = null
         _note.value = draft
         val existing = draft.existing ?: return
         viewModelScope.launch {
             val clips = container.annotations.clips(existing.id)
-            _note.value = _note.value?.takeIf { it.existing?.id == existing.id }?.copy(clips = clips, originalClips = clips)
+            _note.value = _note.value?.takeIf { it.existing?.id == existing.id }
+                ?.let { if (restored) it.copy(originalClips = clips) else it.copy(clips = clips, originalClips = clips) }
         }
     }
 
@@ -329,7 +352,10 @@ class ReaderViewModel(app: Application, private val documentId: Long) : AndroidV
         viewModelScope.launch {
             val now = System.currentTimeMillis()
             if (draft.text.isBlank() && draft.clips.isEmpty()) {
-                draft.existing?.let { container.annotations.delete(it.id) }
+                container.persist {
+                    draft.existing?.let { container.annotations.delete(it.id) }
+                    container.drafts.clear(DraftStore.Kind.NOTE, docId)
+                }
             } else {
                 val a = Annotation(
                     id = draft.existing?.id ?: draft.id,
@@ -340,7 +366,10 @@ class ReaderViewModel(app: Application, private val documentId: Long) : AndroidV
                     createdAt = draft.existing?.createdAt ?: now,
                     modifiedAt = now,
                 )
-                container.annotations.save(docId, a, draft.clips)
+                container.persist {
+                    container.annotations.save(docId, a, draft.clips)
+                    container.drafts.clear(DraftStore.Kind.NOTE, docId)
+                }
                 if (draft.clips.any { it.transcriptStatus == "PENDING" }) TranscribeWorker.enqueue(getApplication())
             }
         }
@@ -350,7 +379,13 @@ class ReaderViewModel(app: Application, private val documentId: Long) : AndroidV
     fun deleteNote() {
         val draft = _note.value ?: return
         if (!_noteState.value.canSave) return
-        draft.existing?.let { viewModelScope.launch { container.annotations.delete(it.id) } }
+        val docId = documentId
+        viewModelScope.launch {
+            container.persist {
+                draft.existing?.let { container.annotations.delete(it.id) }
+                container.drafts.clear(DraftStore.Kind.NOTE, docId)
+            }
+        }
         closeNote(NoteEvent.SAVE)
     }
 
@@ -490,6 +525,17 @@ class ReaderViewModel(app: Application, private val documentId: Long) : AndroidV
     override fun onCleared() {
         take?.release()
         container.clipPlayer.stop()
+        if (!persistenceStarted) return
+        // The debounced writers die with viewModelScope: write the final state now.
+        val docId = documentId
+        val offset = readingOffset(_selection.value)
+        val note = _note.value
+        val edit = _editDraft.value
+        container.appScope.launch {
+            if (offset >= 0) container.documents.setReadingOffset(docId, offset)
+            writeNoteDraft(docId, note)
+            writeEditDraft(docId, edit)
+        }
     }
 
     private fun closeNote(event: NoteEvent) {
@@ -544,7 +590,7 @@ class ReaderViewModel(app: Application, private val documentId: Long) : AndroidV
         val results = withContext(Dispatchers.Default) {
             all.map { if (it.status == AnchorStatus.ORPHANED) ReAnchorer.Result(it, ReAnchorer.How.ORPHANED) else ReAnchorer.reAnchor(it, text) }
         }
-        container.annotations.saveAll(documentId, results.map { it.annotation })
+        container.persist { container.annotations.saveAll(documentId, results.map { it.annotation }) }
         val moved = results.count { it.how == ReAnchorer.How.EXACT || it.how == ReAnchorer.How.FUZZY }
         val detached = results.count { it.how == ReAnchorer.How.ORPHANED && it.annotation.status == AnchorStatus.ORPHANED } -
             all.count { it.status == AnchorStatus.ORPHANED }
@@ -582,7 +628,7 @@ class ReaderViewModel(app: Application, private val documentId: Long) : AndroidV
     }
 
     /** Edit mode on the source, with the cursor at the selected unit. */
-    fun enterEdit() {
+    fun enterEdit(recovered: EditDraft? = null) {
         val doc = (_state.value as? ReaderState.Ready)?.doc ?: return
         if (doc.tooLarge || _noteState.value.inNoteMode) return
         val at = doc.sentences.getOrNull(_selection.value.sentence)?.start ?: 0
@@ -597,6 +643,115 @@ class ReaderViewModel(app: Application, private val documentId: Long) : AndroidV
         editJob = viewModelScope.launch {
             snapshotFlow { state.text.toString() }.collect { onEdited(it) }
         }
+        // Recovered unsaved edits: applied as one change, so notes follow them and Undo reverts them.
+        if (recovered != null) {
+            state.edit {
+                replace(0, length, recovered.text)
+                selection = TextRange(recovered.cursor.coerceIn(0, recovered.text.length))
+            }
+        }
+    }
+
+    // ── Crash safety and reading position (SPEC.md → Crash safety, Reading position) ─────
+
+    /** Unsaved edit-mode text and cursor, kept on disk while it differs from the file. */
+    data class EditDraft(val text: String, val cursor: Int, val savedAt: Long = System.currentTimeMillis())
+
+    private val _editDraft = MutableStateFlow<EditDraft?>(null)
+
+    /** Unsaved edits found on opening (left by a crash): Restore or Discard. */
+    private val _editRecovery = MutableStateFlow<EditDraft?>(null)
+    val editRecovery: StateFlow<EditDraft?> = _editRecovery.asStateFlow()
+
+    fun restoreRecoveredEdits() {
+        val r = _editRecovery.value ?: return
+        _editRecovery.value = null
+        enterEdit(r)
+    }
+
+    fun discardRecoveredEdits() {
+        _editRecovery.value = null
+        val docId = documentId
+        container.appScope.launch { container.drafts.clear(DraftStore.Kind.EDIT, docId) }
+    }
+
+    private var persistenceStarted = false
+
+    /** The source offset the current selection stands for (its word, else its sentence). */
+    private fun readingOffset(sel: Selection): Int {
+        val s = sentences().getOrNull(sel.sentence) ?: return -1
+        return sel.word?.let { s.words.getOrNull(it.word)?.start } ?: s.start
+    }
+
+    /** From the first load on: position, note draft, and edit draft follow the state to disk. */
+    @OptIn(kotlinx.coroutines.FlowPreview::class)
+    private fun startPersistence() {
+        persistenceStarted = true
+        val docId = documentId
+        viewModelScope.launch {
+            _selection.map { readingOffset(it) }.filter { it >= 0 }.distinctUntilChanged().debounce(800).collect { off ->
+                container.persist { container.documents.setReadingOffset(docId, off) }
+            }
+        }
+        viewModelScope.launch {
+            _note.debounce(400).collect { d -> container.persist { writeNoteDraft(docId, d) } }
+        }
+        viewModelScope.launch {
+            _editDraft.debounce(1_000).collect { e -> container.persist { writeEditDraft(docId, e) } }
+        }
+    }
+
+    private fun writeNoteDraft(docId: Long, d: NoteDraft?) {
+        val drafts = container.drafts
+        if (d == null) {
+            drafts.clear(DraftStore.Kind.NOTE, docId)
+        } else {
+            drafts.write(DraftStore.Kind.NOTE, docId, DraftCodec.encode(d) { c -> container.annotations.clipFile(c.annotationId, c.id) })
+        }
+    }
+
+    private fun writeEditDraft(docId: Long, e: EditDraft?) {
+        val drafts = container.drafts
+        if (e == null) {
+            drafts.clear(DraftStore.Kind.EDIT, docId)
+        } else {
+            drafts.write(
+                DraftStore.Kind.EDIT, docId,
+                org.json.JSONObject().put("version", 1).put("text", e.text).put("cursor", e.cursor).put("savedAt", e.savedAt),
+            )
+        }
+    }
+
+    /**
+     * A note draft left by a crash, if its unit still says what it said (the document may have
+     * changed since); the selection moves to its unit.
+     */
+    private suspend fun restoreNoteDraft(doc: LoadedDocument): NoteDraft? {
+        val o = container.drafts.read(DraftStore.Kind.NOTE, documentId) ?: return null
+        val stored = DraftCodec.decode(o)
+        val t = stored?.target
+        if (stored == null || t == null || t.end > doc.source.length || doc.source.substring(t.start, t.end) != t.exact) {
+            container.drafts.clear(DraftStore.Kind.NOTE, documentId)
+            if (stored != null) _message.value = "A note you had not saved could not be restored: the document changed."
+            return null
+        }
+        val existing = stored.existingId?.let { container.annotations.annotation(it) }
+        if (doc.sentences.isNotEmpty()) {
+            val idx = app.margent.core.cursor.sentenceAt(doc.sentences, t.start)
+            _selection.value = Selection(idx)
+            hysteresis.reset(idx)
+        }
+        return NoteDraft(t, stored.kindLabel, existing, stored.text, stored.language, clips = stored.clips, id = stored.id)
+    }
+
+    private fun restoreEditDraft(doc: LoadedDocument) {
+        val o = container.drafts.read(DraftStore.Kind.EDIT, documentId) ?: return
+        val text = o.optString("text", doc.source)
+        if (text == doc.source) {
+            container.drafts.clear(DraftStore.Kind.EDIT, documentId)
+            return
+        }
+        _editRecovery.value = EditDraft(text, o.optInt("cursor"), o.optLong("savedAt"))
     }
 
     /** The text as last written to disk; unsaved changes are anything different from it. */
@@ -607,6 +762,7 @@ class ReaderViewModel(app: Application, private val documentId: Long) : AndroidV
         _editAnnotations.value = EditTransformer.apply(_editAnnotations.value, r, text)
         editBase = text
         _dirty.value = text != cleanText
+        _editDraft.value = if (_dirty.value) EditDraft(text, editState?.selection?.start ?: 0) else null
     }
 
     fun undo() = editState?.undoState?.undo()
@@ -617,7 +773,7 @@ class ReaderViewModel(app: Application, private val documentId: Long) : AndroidV
         val state = editState ?: return
         val text = state.text.toString()
         viewModelScope.launch {
-            when (val r = container.documents.save(documentId, text, currentSha, overwrite)) {
+            when (val r = container.persist { container.documents.save(documentId, text, currentSha, overwrite) }) {
                 is SaveResult.Saved -> afterSave(r.sha256, text)
                 SaveResult.Conflict -> _saveIssue.value = SaveIssue.CONFLICT
                 SaveResult.NotWritable -> _saveIssue.value = SaveIssue.NOT_WRITABLE
@@ -630,7 +786,7 @@ class ReaderViewModel(app: Application, private val documentId: Long) : AndroidV
         val text = state.text.toString()
         _saveIssue.value = null
         viewModelScope.launch {
-            when (val r = container.documents.saveAsCopy(documentId, text, target)) {
+            when (val r = container.persist { container.documents.saveAsCopy(documentId, text, target) }) {
                 is SaveResult.Saved -> afterSave(r.sha256, text)
                 else -> _message.value = "Could not write the copy."
             }
@@ -640,10 +796,12 @@ class ReaderViewModel(app: Application, private val documentId: Long) : AndroidV
     private suspend fun afterSave(sha: String, text: String) {
         currentSha = sha
         _saveIssue.value = null
-        container.annotations.saveAll(documentId, _editAnnotations.value)
+        val edited = _editAnnotations.value
+        container.persist { container.annotations.saveAll(documentId, edited) }
         savedText = text
         cleanText = text
         _dirty.value = editState?.text?.toString() != text
+        if (!_dirty.value) _editDraft.value = null
         _message.value = "Saved"
     }
 
@@ -661,6 +819,7 @@ class ReaderViewModel(app: Application, private val documentId: Long) : AndroidV
         editState = null
         _mode.value = Mode.REVIEW
         _dirty.value = false
+        _editDraft.value = null
         if (savedText != null) {
             savedText = null
             pendingCursor = cursor

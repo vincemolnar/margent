@@ -57,9 +57,9 @@ class AnnotationRepository(context: Context, private val dao: AnnotationDao) {
         File(clipsRoot, id).deleteRecursively()
     }
 
-    /** SPEC.md: a startup sweep removes clip files with no row. */
-    suspend fun sweepStrayClips() = withContext(Dispatchers.IO) {
-        val known = dao.allClips().map { clipFile(it.annotationId, it.id).absolutePath }.toSet()
+    /** SPEC.md: a startup sweep removes clip files with no row, except those of a stored note draft ([keep]). */
+    suspend fun sweepStrayClips(keep: Set<String> = emptySet()) = withContext(Dispatchers.IO) {
+        val known = dao.allClips().map { clipFile(it.annotationId, it.id).absolutePath }.toSet() + keep
         clipsRoot.walkBottomUp().forEach { f ->
             if (f.isFile && f.absolutePath !in known) f.delete()
             if (f.isDirectory && f != clipsRoot && f.list().isNullOrEmpty()) f.delete()

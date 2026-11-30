@@ -176,7 +176,77 @@ object MarkdownParser {
             ctx = saved
         }
 
+        /** Inside a Markua `{blurb}` … `{/blurb}` that spans several paragraphs. */
+        private var inBlurb = false
+
+        /**
+         * Markua attribute lines (SPEC.md → Rendered review → Markua attributes): `{#id}`,
+         * `{key: value, …}`, `{blurb, …}`, `{/blurb}` at the start or end of a paragraph are
+         * markup. Before an image they give its caption (`title`); a blurb is shown as a quote.
+         * Returns true when the paragraph was handled.
+         */
+        private fun markuaParagraph(n: ASTNode): Boolean {
+            val lines = lineSpans(Span(n.startOffset, n.endOffset))
+            if (lines.isEmpty()) return false
+            fun isAttr(s: Span) = MARKUA_ATTR.matches(src.substring(s.start, s.end))
+            var head = 0
+            while (head < lines.size && isAttr(lines[head])) head++
+            var tail = lines.size
+            while (tail > head && isAttr(lines[tail - 1])) tail--
+            if (head == 0 && tail == lines.size) return false
+            val headText = lines.take(head).joinToString(" ") { src.substring(it.start, it.end) }
+            val tailText = lines.drop(tail).joinToString(" ") { src.substring(it.start, it.end) }
+            val opensBlurb = MARKUA_BLURB_OPEN.containsMatchIn(headText)
+            val closesBlurb = MARKUA_BLURB_CLOSE.containsMatchIn(tailText) || MARKUA_BLURB_CLOSE.containsMatchIn(headText)
+            val quoted = inBlurb || opensBlurb
+            inBlurb = (inBlurb || opensBlurb) && !closesBlurb
+            if (head == lines.size) {
+                mark(n)
+                return true
+            }
+            val contentStart = lines[head].start
+            val contentEnd = lines[tail - 1].end
+            markup += Span(n.startOffset, contentStart)
+            markup += Span(contentEnd, n.endOffset)
+            val kids = n.children.filter { it.startOffset >= contentStart && it.endOffset <= contentEnd }
+            val meaningful = kids.filter { it.type.name != "WHITE_SPACE" && it.type.name != "EOL" }
+            val title = MARKUA_TITLE.find(headText)?.groupValues?.get(1)
+            val nested: (BlockContext) -> BlockContext = { if (quoted) it.copy(quoteDepth = it.quoteDepth + 1) else it }
+            if (meaningful.size == 1 && meaningful[0].type.name == "IMAGE") {
+                val img = meaningful[0]
+                val alt = img.children.flatMap { it.children }.firstOrNull { it.type.name == "LINK_TEXT" }
+                    ?.let { src.substring(it.startOffset, it.endOffset).trim('[', ']') }?.takeIf { it.isNotBlank() }
+                val imageSrc = imageSrc(img, src, defs)
+                blocks += Block(
+                    BlockKind.IMAGE, Span(n.startOffset, n.endOffset),
+                    context = takeContext { nested(it).copy(alt = alt ?: title, src = imageSrc, caption = title) },
+                )
+                return true
+            }
+            val inline = InlineBuilder(src, defs).apply { framed(n.startOffset, contentStart, kids, contentEnd, n.endOffset) }.build()
+            if (inline.text.isBlank()) {
+                mark(n)
+                return true
+            }
+            markup += inline.map.gapSpans()
+            blocks += Block(BlockKind.PROSE, Span(n.startOffset, n.endOffset), inline, context = takeContext(nested))
+            return true
+        }
+
         private fun paragraph(n: ASTNode) {
+            if (markuaParagraph(n)) return
+            if (inBlurb) {
+                // A middle paragraph of a multi-paragraph blurb.
+                val saved = ctx
+                ctx = ctx.copy(quoteDepth = ctx.quoteDepth + 1)
+                plainParagraph(n)
+                ctx = saved
+                return
+            }
+            plainParagraph(n)
+        }
+
+        private fun plainParagraph(n: ASTNode) {
             val meaningful = n.children.filter { it.type.name != "WHITE_SPACE" && it.type.name != "EOL" }
             // A one-line inline <svg> is not an HTML block in CommonMark but a paragraph of tags.
             val raw = src.substring(n.startOffset, n.endOffset)
@@ -543,6 +613,14 @@ object MarkdownParser {
             nodes(rest)
         }
 
+        /** Markua attribute lines around a paragraph: [start, contentStart) and [contentEnd, end) are structure. */
+        fun framed(start: Int, contentStart: Int, kids: List<ASTNode>, contentEnd: Int, end: Int) {
+            b.structureGap(start, contentStart)
+            lineStart = true
+            nodes(kids)
+            b.structureGap(contentEnd, end)
+        }
+
         /** `[^4]: <https://…>`: the URL is the footnote's text. */
         fun urlDefinition(start: Int, destStart: Int, destEnd: Int, end: Int) {
             b.structureGap(start, destStart)
@@ -902,6 +980,12 @@ object MarkdownParser {
         """(\s*</?(div|p|center|section|article|aside|figure|header|footer|main|nav)\b[^>]*>\s*)+""",
         RegexOption.IGNORE_CASE,
     )
+
+    /** A Markua attribute line: `{#id}`, `{/blurb}`, `{blurb}`, `{key: value, …}`, `{word, key: value}`. */
+    private val MARKUA_ATTR = Regex("""\s*\{(?:#[^\s{}]+|/?[A-Za-z][\w-]*(?:\s*[:,][^{}]*)?)\}\s*""")
+    private val MARKUA_TITLE = Regex("""\btitle\s*:\s*"([^"]*)"""")
+    private val MARKUA_BLURB_OPEN = Regex("""\{\s*(?:blurb|aside)\b""")
+    private val MARKUA_BLURB_CLOSE = Regex("""\{\s*/(?:blurb|aside)\s*\}""")
 
     /** An HTML block that is one inline SVG (the figure's code itself). */
     private val SVG_BLOCK = Regex("""\s*<svg\b[\s\S]*</svg>\s*""", RegexOption.IGNORE_CASE)

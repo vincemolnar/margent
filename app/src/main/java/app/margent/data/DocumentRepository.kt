@@ -53,7 +53,7 @@ class OpenFailure(message: String) : Exception(message)
  * app storage and identified by hash; save-back to the original is possible only if a
  * persistable permission was taken.
  */
-class DocumentRepository(private val context: Context, private val dao: DocumentDao) {
+class DocumentRepository(private val context: Context, private val dao: DocumentDao, private val drafts: DraftStore? = null) {
     private val resolver: ContentResolver get() = context.contentResolver
     private val docsDir = File(context.filesDir, "docs").apply { mkdirs() }
     private val bundlesDir = File(docsDir, "bundles").apply { mkdirs() }
@@ -75,6 +75,7 @@ class DocumentRepository(private val context: Context, private val dao: Document
             val bundle = bundleOf(e)
             if (bundle != null) bundle.root.deleteRecursively() else e.localPath?.let { File(it).delete() }
         }
+        drafts?.clearDocument(id)
         dao.delete(id)
     }
 
@@ -237,6 +238,8 @@ class DocumentRepository(private val context: Context, private val dao: Document
     suspend fun setAllowOnline(id: Long, allow: Boolean) = withContext(Dispatchers.IO) {
         dao.byId(id)?.let { dao.update(it.copy(allowOnlineStt = allow)) }
     }
+
+    suspend fun setReadingOffset(id: Long, offset: Int) = withContext(Dispatchers.IO) { dao.setReadingOffset(id, offset) }
 
     suspend fun setLanguage(id: Long, language: String?) = withContext(Dispatchers.IO) {
         dao.byId(id)?.let { dao.update(it.copy(languageOverride = language)) }

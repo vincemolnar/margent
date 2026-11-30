@@ -38,7 +38,7 @@ sealed class RenderItem {
     ) : RenderItem()
 
     /** A block image; [src] as written (path, data URI, or inline SVG text). */
-    data class Image(override val blockIndex: Int, val alt: String?, override val source: Span, val src: String? = null) : RenderItem()
+    data class Image(override val blockIndex: Int, val alt: String?, override val source: Span, val src: String? = null, val caption: String? = null) : RenderItem()
 
     data class Rule(override val blockIndex: Int, override val source: Span) : RenderItem()
 }
@@ -59,7 +59,7 @@ object RenderItems {
                         )
                     }
                 }
-                BlockKind.IMAGE -> out += RenderItem.Image(i, b.context.alt, b.source, b.context.src)
+                BlockKind.IMAGE -> out += RenderItem.Image(i, b.context.alt, b.source, b.context.src, b.context.caption)
                 BlockKind.RULE -> out += RenderItem.Rule(i, b.source)
                 BlockKind.FRONT_MATTER -> Unit
             }

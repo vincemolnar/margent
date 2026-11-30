@@ -340,7 +340,12 @@ fun UnitReader(
                                 if (longPressed) {
                                     currentOnRelease()
                                 } else if (axis == null && !stoppedFling && !currentNoteOpen && sentences.isNotEmpty()) {
-                                    currentOnTap()
+                                    // A button inside the content (a figure's expand button) takes
+                                    // its own tap: it consumes the release in the Main pass, which
+                                    // the Final pass of the same event shows.
+                                    val final = awaitPointerEvent(PointerEventPass.Final)
+                                    val up = final.changes.firstOrNull { it.id == down.id }
+                                    if (up == null || !up.isConsumed) currentOnTap()
                                 }
                                 break
                             }

@@ -84,6 +84,8 @@ data class BlockContext(
     val alt: String? = null,
     /** Source of a block image as written (a path, a `data:` URI, or an inline `<svg>`'s text). */
     val src: String? = null,
+    /** A block image's caption (a Markua attribute line's `title`). */
+    val caption: String? = null,
     /** Label of the footnote this block defines ("3" for `[^3]: …`); null otherwise. */
     val footnote: String? = null,
 )

@@ -74,7 +74,7 @@ class RenderedAdapter(
             is RenderItem.Text -> TextItem(index, item, geometry, highlight)
             is RenderItem.TableRow -> RowItem(index, item, geometry, highlight)
             is RenderItem.Image -> BoxItem(index, item.source, BoxGeometry.Kind.IMAGE, 12.dp, geometry, highlight) {
-                ImageBlock(item.src, item.alt, doc.bundle)
+                ImageBlock(item.src, item.alt, doc.bundle, item.caption)
             }
             is RenderItem.Rule -> BoxItem(index, item.source, BoxGeometry.Kind.IMAGE, 12.dp, geometry, highlight) {
                 HorizontalDivider(Modifier.padding(vertical = 8.dp))

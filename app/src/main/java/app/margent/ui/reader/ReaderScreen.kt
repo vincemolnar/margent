@@ -200,7 +200,7 @@ fun ReaderScreen(
             onLanguage = vm::setLanguage,
             rendered = if (ready?.document != null && ready.isMarkdown) rendered else null,
             onRendered = vm::setRendered,
-            onEdit = if (ready != null && !ready.tooLarge) vm::enterEdit else null,
+            onEdit = if (ready != null && !ready.tooLarge) ({ vm.enterEdit() }) else null,
             onNotes = { showNotes = true },
             onSettings = onOpenSettings,
             onInfo = { showInfo = true },
@@ -254,6 +254,18 @@ fun ReaderScreen(
             )
         }
         if (showInfo && ready != null) InfoDialog(ready, annotations.size) { showInfo = false }
+        // SPEC.md → Crash safety: unsaved edits left by a crash are offered back on opening.
+        val recovery by vm.editRecovery.collectAsStateWithLifecycle()
+        recovery?.let { r ->
+            val time = java.text.DateFormat.getTimeInstance(java.text.DateFormat.SHORT).format(java.util.Date(r.savedAt))
+            AlertDialog(
+                onDismissRequest = {},
+                title = { Text("Unsaved edits") },
+                text = { Text("Margent closed while you were editing this document. Restore the edits you made (last kept at $time)?") },
+                confirmButton = { TextButton(onClick = vm::restoreRecoveredEdits) { Text("Restore") } },
+                dismissButton = { TextButton(onClick = vm::discardRecoveredEdits) { Text("Discard") } },
+            )
+        }
         if (note == null && undo == null) MessageLine(message, Modifier.align(Alignment.BottomCenter))
     }
 }

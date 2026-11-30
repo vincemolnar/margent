@@ -36,6 +36,8 @@ data class DocumentEntity(
     @ColumnInfo(defaultValue = "1") val allowOnlineStt: Boolean = true,
     val localPath: String? = null,
     @ColumnInfo(defaultValue = "0") val canWrite: Boolean = false,
+    /** SPEC.md → Reading position: source offset of the unit last selected; -1 = none yet. */
+    @ColumnInfo(defaultValue = "-1") val readingOffset: Int = -1,
 )
 
 /** SPEC.md → Room schema, `annotation` table. Offsets are source UTF-16 indices. */
@@ -109,6 +111,10 @@ interface DocumentDao {
 
     @Query("DELETE FROM document WHERE id = :id")
     suspend fun delete(id: Long)
+
+    /** Only this column, so that it never races with whole-row updates. */
+    @Query("UPDATE document SET readingOffset = :offset WHERE id = :id")
+    suspend fun setReadingOffset(id: Long, offset: Int)
 }
 
 @Dao
@@ -161,9 +167,9 @@ interface AnnotationDao {
 
 @Database(
     entities = [DocumentEntity::class, AnnotationEntity::class, ClipEntity::class],
-    version = 2,
+    version = 3,
     exportSchema = true,
-    autoMigrations = [AutoMigration(from = 1, to = 2)],
+    autoMigrations = [AutoMigration(from = 1, to = 2), AutoMigration(from = 2, to = 3)],
 )
 abstract class MargentDatabase : RoomDatabase() {
     abstract fun documents(): DocumentDao

@@ -82,12 +82,22 @@ fun imageContent(src: String?, bundle: BundleRef?): ImageContent {
 
 /** A block image: the picture on a white card with an expand button, a listing, or a placeholder. */
 @Composable
-fun ImageBlock(src: String?, alt: String?, bundle: BundleRef?) {
+fun ImageBlock(src: String?, alt: String?, bundle: BundleRef?, caption: String? = null) {
     val content = remember(src, bundle) { imageContent(src, bundle) }
-    when (content) {
-        is ImageContent.Picture -> Picture(content.model, alt)
-        is ImageContent.Listing -> Listing(content)
-        is ImageContent.Missing -> Placeholder(alt, content.reason)
+    Column(Modifier.fillMaxWidth()) {
+        when (content) {
+            is ImageContent.Picture -> Picture(content.model, alt)
+            is ImageContent.Listing -> Listing(content)
+            is ImageContent.Missing -> Placeholder(alt, content.reason)
+        }
+        if (!caption.isNullOrBlank()) {
+            Text(
+                caption,
+                Modifier.padding(top = 6.dp, start = 4.dp, end = 4.dp),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
     }
 }
 

@@ -288,7 +288,7 @@ Three views of one source string: Rendered review, Raw review, and Edit. Switchi
 - **Inline HTML**: `<sup>`, `<sub>`, `<strong>`/`<b>`, `<em>`/`<i>`, `<code>`, `<s>`, `<a href>`, `<br>`, and `<span>` with `class="smallcaps"`, a `math` class, or a CSS `color` render as those styles, the tags as nothing. Named colours use readable mid tones; `nt`-prefixed names (`ntred`, `ntgreen`) count as the plain colour. Other tags stay visible in the quiet raw style.
 - **HTML tables** render like GFM tables. Only the outermost `<tr>`/`<td>`/`<th>` count; a nested table's cells become text inside its cell. Empty cells are kept, so columns line up. Column widths follow content: the square root of each column's longest cell text (2 to 60 characters).
 - **Footnotes**: a reference renders as a superscript label; a definition renders as a small paragraph with its label in the gutter. `[text]` is a link only when a definition for `text` exists; otherwise it stays as typed.
-- **Figures and images** (Coil 3 with `coil-svg`; no network module, so web images show a placeholder): a block image's source is a path relative to the document, a `data:` URI, an inline `<svg>` (an HTML block, or a one-line SVG paragraph), or a lone `<img src>` HTML block. Relative paths resolve only inside a document opened from a zip (unpacked into `files/docs/bundles/<sha of the zip>/`; the main document is the only `.md`, else the shallowest, README or index first; paths leaving the bundle are refused; at most 5,000 entries and 200 MB). Pictures sit on a white card (figures are often dark lines on transparency) with an expand button that opens a full-screen viewer (pinch-zoom 1–8× and pan, decoded at three screen widths). A non-image file referenced with image syntax (`![](models/x.kerml)`) is shown as a monospace listing of its text (up to 256 KB). Inline images keep their placeholder glyph. TikZ is not rendered on the device. Zips open from the picker, "Open with", and sharing; a zip document's overflow menu has "Save as zip…". Emulator check of the real test zip was interrupted (28 Nov 2026): the zip opens, figures not yet seen on screen.
+- **Figures and images** (Coil 3 with `coil-svg`; no network module, so web images show a placeholder): a block image's source is a path relative to the document, a `data:` URI, an inline `<svg>` (an HTML block, or a one-line SVG paragraph), or a lone `<img src>` HTML block. Relative paths resolve only inside a document opened from a zip (unpacked into `files/docs/bundles/<sha of the zip>/`; the main document is the only `.md`, else the shallowest, README or index first; paths leaving the bundle are refused; at most 5,000 entries and 200 MB). Pictures sit on a white card (figures are often dark lines on transparency) with an expand button that opens a full-screen viewer (pinch-zoom 1–8× and pan, decoded at three screen widths). A non-image file referenced with image syntax (`![](models/x.kerml)`) is shown as a monospace listing of its text (up to 256 KB). Inline images keep their placeholder glyph. TikZ is not rendered on the device. Zips open from the picker, "Open with", and sharing; a zip document's overflow menu has "Save as zip…". Fonts embedded in an SVG (`@font-face` with data URIs) are not used; its text falls back to a system face. The expand button takes its own tap: the reader opens a note only when no element inside the content consumed the release.
 
 **Raw review.** The source text in the reading font (monospace optional), Markdown punctuation in a quieter colour, soft-wrapped. Same units, same highlights; a sentence's highlight covers its markup characters too.
 
@@ -300,7 +300,18 @@ Three views of one source string: Rendered review, Raw review, and Edit. Switchi
 - Save writes back through SAF (`openOutputStream(uri, "wt")`). Before writing, re-hash the file on disk; if it changed since open, offer Overwrite / Save as copy / Cancel.
 - Leaving edit mode with unsaved changes prompts Save / Discard / Stay. Units are re-segmented after leaving edit mode, in the background.
 
+- **Markua attribute lines** (Leanpub book exports): a line that is only `{#id}`, `{key: value, …}`, `{word, key: value}`, `{blurb…}`, or `{/blurb}`, at the start or end of a paragraph, is markup. Before an image it gives the image's caption (its `title`). A `{blurb}` … `{/blurb}` (also `{aside}`), over one or several paragraphs, is shown as a quote. Ordinary braces in text (`{a, b}`) stay text.
+
 **Size limits.** Smooth scrolling and selection up to 1 MB of source. Above that, open read-only in Raw review with a warning.
+
+**Reading position.** Each document remembers the source offset of the selected unit (`document.readingOffset`, written 0.8 s after the selection settles and when the reader closes). Opening the document again selects the unit at that offset and scrolls it to the focus line. The offset is a source position, so it survives Rendered/Raw switches; after an external edit it lands on whatever unit is now at that offset.
+
+**Crash safety.** Nothing the reviewer did is held only in memory.
+
+- Notes, clips, and saves are written in an app-wide scope, so leaving the screen or the view model being cleared cannot cancel a write halfway. Room writes are transactions; clips are written to their file before their row.
+- The open note draft (text, language, target, clips taken so far) is kept in `files/drafts/note-<documentId>.json`, written 0.4 s after each change. On opening the document, a stored draft whose target still quotes the same text reopens in the note sheet; otherwise it is dropped with a message. The startup sweep keeps the clip files that a stored draft refers to.
+- Unsaved edit-mode text and its cursor are kept in `files/drafts/edit-<documentId>.json`, written 1 s after each change and removed once the text matches the file again. On opening, a stored edit offers "Restore" (edit mode with the text applied as one change, so a single Undo reverts it and notes follow it) or "Discard".
+- Draft files are replaced atomically (`AtomicFile`): a crash mid-write leaves the previous version. Forgetting a document removes its drafts.
 
 ## Export format
 
@@ -513,6 +524,7 @@ Answered on 26 Nov 2026; the sections above already reflect them.
 | Image sources | A zip with the `.md` and its images, and images embedded in the Markdown (inline `<svg>`, `data:` URIs); Open folder later (28 Nov 2026) |
 | Editing a zip document | Saves go to the app's unpacked copy; "Save as" writes a new zip with the edited `.md` and its images; the original zip is never rewritten (28 Nov 2026) |
 | Images in the review bundle | Included at their relative paths, behind an "Include images" export option, on by default (28 Nov 2026) |
+| Reading position and crash safety | The reading position is remembered per document; note drafts and unsaved edits survive a crash (30 Nov 2026) |
 | Zooming into figures | An expand button on each image opens a full-screen viewer with pinch-zoom and pan (28 Nov 2026) |
 
 ## Sources
