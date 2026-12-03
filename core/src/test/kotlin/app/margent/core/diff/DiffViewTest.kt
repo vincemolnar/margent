@@ -67,4 +67,18 @@ class DiffViewTest {
         assertTrue(sentences.none { it.contains("Gone") }, sentences.toString())
         assertTrue(doc.blocks.any { it.inline?.text == "Gone paragraph." })
     }
+
+    @Test
+    fun tableRowsAddedOrDeletedOnTheirOwnLinesKeepTheTable() {
+        val head = "| Phase | Date |\n|---|---|\n"
+        fun rows(src: String, v: CriticMarkup.View) = app.margent.core.parse.MarkdownParser.parse(src, v).blocks
+            .single { it.kind == BlockKind.TABLE }.rows.map { r -> r.inlines.joinToString("|") { it.text } }
+        val replaced = head + "{--| Pilot | March |--}\n{++| Pilot | May |++}\n| All | April |\n"
+        assertEquals(listOf("Phase|Date", "Pilot|March", "All|April"), rows(replaced, CriticMarkup.View.ORIGINAL))
+        assertEquals(listOf("Phase|Date", "Pilot|May", "All|April"), rows(replaced, CriticMarkup.View.EDITED))
+        assertEquals(listOf("Phase|Date", "Pilot|March", "Pilot|May", "All|April"), rows(replaced, CriticMarkup.View.DIFF))
+        val cell = head + "| Pilot | {~~March~>May~~} |\n"
+        assertEquals(listOf("Phase|Date", "Pilot|May"), rows(cell, CriticMarkup.View.EDITED))
+        assertEquals(listOf("Phase|Date", "Pilot|March"), rows(cell, CriticMarkup.View.ORIGINAL))
+    }
 }

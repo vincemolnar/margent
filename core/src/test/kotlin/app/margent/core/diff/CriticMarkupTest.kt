@@ -37,6 +37,14 @@ class CriticMarkupTest {
     }
 
     @Test
+    fun wholeLineChangesTakeTheirLineBreak() {
+        val doc = "| A | B |\n|---|---|\n{--| 1 | old |--}\n{++| 1 | new |++}\n| 2 | x |\n"
+        assertEquals("| A | B |\n|---|---|\n| 1 | new |\n| 2 | x |\n", CriticMarkup.resolve(doc, accept = true).text)
+        assertEquals("| A | B |\n|---|---|\n| 1 | old |\n| 2 | x |\n", CriticMarkup.resolve(doc, accept = false).text)
+        assertEquals("- a\n- c\n", CriticMarkup.resolve("- a\n{--- b--}\n- c\n", accept = true).text)
+    }
+
+    @Test
     fun maskingKeepsLengthAndLineStarts() {
         val doc = "Intro.\n\n{--## Old heading--}\n{++## New heading++}\n"
         for (v in CriticMarkup.View.entries) assertEquals(doc.length, CriticMarkup.mask(doc, v).length)

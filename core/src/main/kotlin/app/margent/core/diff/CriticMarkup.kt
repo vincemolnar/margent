@@ -46,13 +46,40 @@ object CriticMarkup {
      */
     fun mask(source: String, view: View): String {
         val chars = source.toCharArray()
-        fun hide(span: Span) {
-            for (i in span.start until span.end) if (chars[i] != '\n' && chars[i] != '\r') chars[i] = HIDDEN
+        val all = changes(source)
+        val delimiterAt = BooleanArray(source.length)
+        for (c in all) for (d in c.delimiters) for (i in d.start until d.end) delimiterAt[i] = true
+
+        /** A table row line (ignoring change delimiters): its trimmed content starts and ends with '|'. */
+        fun tableRowContent(i: Int): Span? {
+            var a = source.lastIndexOf('\n', i - 1) + 1
+            var b = source.indexOf('\n', i).let { if (it < 0) source.length else it }
+            while (a < b && (source[a] == ' ' || delimiterAt[a])) a++
+            while (b > a && (source[b - 1] == ' ' || source[b - 1] == '\r' || delimiterAt[b - 1])) b--
+            return if (b > a && source[a] == '|' && source[b - 1] == '|') Span(a, b) else null
         }
-        for (c in changes(source)) {
+
+        fun hide(span: Span) {
+            for (i in span.start until span.end) {
+                if (chars[i] == '\n' || chars[i] == '\r') continue
+                // A whole table row hidden keeps its pipes, so the table goes on (the row, now
+                // empty, is dropped by the parser) instead of ending at a line without '|'.
+                if (source[i] == '|') {
+                    val row = tableRowContent(i)
+                    if (row != null && span.start <= row.start && span.end >= row.end) continue
+                }
+                chars[i] = HIDDEN
+            }
+        }
+        for (c in all) {
             for (d in c.delimiters) {
+                // At a line's start or end a delimiter becomes spaces, so block markers keep
+                // their place and table rows end in '|'.
                 val atLineStart = d.start == 0 || source[d.start - 1] == '\n'
-                for (i in d.start until d.end) chars[i] = if (atLineStart) ' ' else HIDDEN
+                // Spaces at a line end only in a table row: elsewhere, trailing spaces would be
+                // rendered text, or (two or more) a Markdown hard line break.
+                val atLineEnd = (d.end == source.length || source[d.end] == '\n' || source[d.end] == '\r') && tableRowContent(d.start) != null
+                for (i in d.start until d.end) chars[i] = if (atLineStart || atLineEnd) ' ' else HIDDEN
             }
             when (view) {
                 View.EDITED -> c.deleted?.let(::hide)
@@ -78,6 +105,11 @@ object CriticMarkup {
             for (d in c.delimiters) for (i in d.start until d.end) keep[i] = false
             val drop = if (accept) c.deleted else c.inserted
             drop?.let { for (i in it.start until it.end) keep[i] = false }
+            // A change that leaves nothing and fills its whole line takes the line break with
+            // it, so that removing a table row or list item leaves no empty line.
+            val kept = if (accept) c.inserted else c.deleted
+            val wholeLine = (c.whole.start == 0 || source[c.whole.start - 1] == '\n') && c.whole.end < source.length && source[c.whole.end] == '\n'
+            if ((kept == null || kept.isEmpty) && wholeLine) keep[c.whole.end] = false
         }
         val out = StringBuilder()
         val map = IntArray(source.length + 1)

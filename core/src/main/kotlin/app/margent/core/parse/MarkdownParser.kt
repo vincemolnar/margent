@@ -490,7 +490,10 @@ object MarkdownParser {
                                 "TABLE_SEPARATOR" -> mark(cell)
                             }
                         }
-                        rows += TableRow(Span(c.startOffset, c.endOffset), cells, inlines, header = c.type.name == "HEADER")
+                        // A row that a diff view hides entirely (SPEC.md → Diffs) is dropped.
+                        val hiddenRow = inlines.all { it.text.isBlank() } &&
+                            src.substring(c.startOffset, c.endOffset).contains(CriticMarkup.HIDDEN)
+                        if (!hiddenRow) rows += TableRow(Span(c.startOffset, c.endOffset), cells, inlines, header = c.type.name == "HEADER")
                     }
                     "TABLE_SEPARATOR" -> mark(c)
                 }
