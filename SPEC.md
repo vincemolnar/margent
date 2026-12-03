@@ -460,6 +460,8 @@ The rollout starts in March. {==Every team migrates in one weekend.==}{>>Unreali
 - Detached notes are listed at the end under `## Detached notes`, with their stored quote.
 - If the source already contains CriticMarkup delimiters, the dialog switches to Notes only and says why.
 
+**Claude skill.** `skills/margent-review/` is a Claude skill (installed for Claude Code in `~/.claude/skills/`, and as a `.skill` package for the Claude app) that reads the three review forms and writes revisions as CriticMarkup changes. Its script (`scripts/margent_review.py`, Python standard library) parses reviews, rebuilds and hash-checks the reviewed source, and checks a revision with the same resolve rules as `CriticMarkup.resolve`, so that rejecting every change reproduces the reviewed source. Keep the two in step when the formats change.
+
 **Acceptance:** a review shared from Margent and pasted back into a fresh Claude Code session lets it apply every inline note without asking where the note belongs; the front matter's `sha256` matches the reviewed source.
 
 ## Architecture
