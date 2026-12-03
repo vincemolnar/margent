@@ -57,6 +57,25 @@ class DocumentRepository(private val context: Context, private val dao: Document
     private val resolver: ContentResolver get() = context.contentResolver
     private val docsDir = File(context.filesDir, "docs").apply { mkdirs() }
     private val bundlesDir = File(docsDir, "bundles").apply { mkdirs() }
+    private val originalsDir = File(context.filesDir, "originals").apply { mkdirs() }
+
+    /** SPEC.md → Edit tracking: the text as first opened (or after accepting Claude's changes). */
+    private fun originalFile(id: Long) = File(originalsDir, "$id.md")
+
+    suspend fun original(id: Long): String? = withContext(Dispatchers.IO) {
+        originalFile(id).takeIf { it.isFile }?.readText(Charsets.UTF_8)
+    }
+
+    suspend fun setOriginal(id: Long, text: String) = withContext(Dispatchers.IO) {
+        val f = android.util.AtomicFile(originalFile(id))
+        val out = f.startWrite()
+        try {
+            out.write(text.toByteArray(Charsets.UTF_8))
+            f.finishWrite(out)
+        } catch (e: java.io.IOException) {
+            f.failWrite(out)
+        }
+    }
 
     /** The bundle a document was unpacked into (docs/bundles/<key>/…), or null. */
     fun bundleOf(e: DocumentEntity): BundleRef? {
@@ -76,6 +95,7 @@ class DocumentRepository(private val context: Context, private val dao: Document
             if (bundle != null) bundle.root.deleteRecursively() else e.localPath?.let { File(it).delete() }
         }
         drafts?.clearDocument(id)
+        originalFile(id).delete()
         dao.delete(id)
     }
 
@@ -178,7 +198,10 @@ class DocumentRepository(private val context: Context, private val dao: Document
         val sha = sha256(bytes)
         val updated = e.copy(lastOpenedAt = System.currentTimeMillis(), contentSha256 = sha)
         dao.update(updated)
-        OpenedDocument(updated, decode(bytes), e.contentSha256, bundleOf(updated))
+        val text = decode(bytes)
+        // The first open keeps the text as the original that in-app edits are counted from.
+        if (!originalFile(id).isFile) setOriginal(id, text)
+        OpenedDocument(updated, text, e.contentSha256, bundleOf(updated))
     }
 
     /**

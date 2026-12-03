@@ -162,7 +162,9 @@ fun UnitReader(
     LaunchedEffect(annotations) {
         highlight.notes = annotations.filter { it.status == AnchorStatus.ANCHORED && it.target.end <= doc.source.length }.map { it.target.span }
     }
-    LaunchedEffect(selectionState.value) {
+    // Keyed on the state too: a rebuilt document (view switch) keeps the same selection value,
+    // and its fresh highlight state must still learn it.
+    LaunchedEffect(highlight, selectionState.value) {
         highlight.previous = highlight.current
         highlight.current = selectionState.value
         fade.snapTo(0f)

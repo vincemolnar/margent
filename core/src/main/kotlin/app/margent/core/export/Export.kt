@@ -137,6 +137,8 @@ data class ExportOptions(
     val includeOrphaned: Boolean = true,
     /** The document's images at their relative paths (SPEC.md → Export format). */
     val includeImages: Boolean = true,
+    /** `document.diff.md`: the in-app edits since first opening, in CriticMarkup (SPEC.md → Edit tracking). */
+    val includeEdits: Boolean = true,
 )
 
 object Exporter {
@@ -245,6 +247,8 @@ object Exporter {
         clips: List<ExportClip>,
         options: ExportOptions,
         images: Map<String, ByteArray> = emptyMap(),
+        /** Further files at the zip's top level (the annotated review, the edits diff), written with the snapshot. */
+        extras: Map<String, ByteArray> = emptyMap(),
         audio: (ExportClip) -> ByteArray?,
     ) {
         ZipOutputStream(out).use { zip ->
@@ -262,6 +266,13 @@ object Exporter {
                     if (c.annotationId !in exported) continue
                     val bytes = audio(c) ?: continue
                     zip.putNextEntry(ZipEntry(c.path))
+                    zip.write(bytes)
+                    zip.closeEntry()
+                }
+            }
+            if (options.includeSnapshot) {
+                for ((name, bytes) in extras) {
+                    zip.putNextEntry(ZipEntry(name))
                     zip.write(bytes)
                     zip.closeEntry()
                 }

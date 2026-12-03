@@ -10,6 +10,7 @@ import app.margent.core.model.Span
 import app.margent.core.model.StyleSpan
 import app.margent.core.model.TableRow
 import app.margent.core.render.Latex
+import app.margent.core.diff.CriticMarkup
 import org.intellij.markdown.ast.ASTNode
 import org.intellij.markdown.flavours.gfm.GFMFlavourDescriptor
 import org.intellij.markdown.parser.CancellationToken
@@ -18,6 +19,28 @@ import org.intellij.markdown.parser.MarkdownParser as JbParser
 /** Blocks with source offsets, plus the markup spans of the whole source. */
 /** Blocks, markup spans, and every image source the document refers to (for export). */
 class ParsedSource(val blocks: List<Block>, val markup: List<Span>, val images: List<String> = emptyList())
+
+/** Source [start, end) as rendered text, a run of hidden characters (SPEC.md → Diffs) as an inline gap. */
+internal fun textSkippingHidden(b: OffsetMap.Builder, src: String, start: Int, end: Int) {
+    var i = start
+    while (i < end) {
+        val hidden = src[i] == CriticMarkup.HIDDEN
+        var j = i
+        while (j < end && (src[j] == CriticMarkup.HIDDEN) == hidden) j++
+        if (hidden) {
+            b.inlineGap(i, j)
+        } else {
+            // After hidden text, a space already rendered absorbs the next one ("A {--b --}c").
+            var k = i
+            if (i > 0 && src[i - 1] == CriticMarkup.HIDDEN && b.rendered.lastOrNull()?.isWhitespace() == true) {
+                while (k < j && src[k] == ' ') k++
+                if (k > i) b.inlineGap(i, k)
+            }
+            if (j > k) b.text(src, k, j)
+        }
+        i = j
+    }
+}
 
 /** Placeholder rendered for an inline image (U+FFFC OBJECT REPLACEMENT CHARACTER). */
 const val IMAGE_PLACEHOLDER = "￼"
@@ -29,7 +52,13 @@ const val IMAGE_PLACEHOLDER = "￼"
 object MarkdownParser {
     private val parser = JbParser(GFMFlavourDescriptor(), assertionsEnabled = false, cancellationToken = CancellationToken.NonCancellable)
 
-    fun parse(source: String): ParsedSource {
+    /**
+     * [view]: for a document with CriticMarkup changes (SPEC.md → Diffs), which side to show.
+     * The text is masked for that view (same length, so offsets are source offsets); in the
+     * diff view, deleted and added text get their styles.
+     */
+    fun parse(original: String, view: CriticMarkup.View? = null): ParsedSource {
+        val source = if (view != null && CriticMarkup.hasChanges(original)) CriticMarkup.mask(original, view) else original
         val fm = FrontMatter.find(source)
         val masked = if (fm == null) source else FrontMatter.mask(source, fm.whole)
         val tree = parser.buildMarkdownTreeFromString(masked as CharSequence)
@@ -38,7 +67,30 @@ object MarkdownParser {
         if (fm != null) walker.frontMatter(fm)
         walker.container(tree)
         val images = (imageSources(tree, source, defs) + walker.htmlImages).distinct()
-        return ParsedSource(walker.blocks, normalise(walker.markup), images)
+        val blocks = if (view == CriticMarkup.View.DIFF && source !== original) diffStyled(walker.blocks, original) else walker.blocks
+        return ParsedSource(blocks, normalise(walker.markup), images)
+    }
+
+    /** Deleted and added text styled in every block that shows it (SPEC.md → Diffs). */
+    private fun diffStyled(blocks: List<Block>, original: String): List<Block> {
+        val changes = CriticMarkup.changes(original)
+        val marks = changes.mapNotNull { it.deleted }.map { it to StyleSpan.Kind.DELETED } +
+            changes.mapNotNull { it.inserted }.map { it to StyleSpan.Kind.INSERTED }
+        fun styled(inline: InlineText?, at: Span): InlineText? {
+            if (inline == null || inline.text.isEmpty()) return inline
+            val extra = marks.filter { (s, _) -> s.overlaps(at) && !s.isEmpty }.mapNotNull { (s, kind) ->
+                val a = inline.map.toRendered(s.start)
+                val b = inline.map.toRendered(s.end)
+                if (b > a) StyleSpan(Span(a, b), kind) else null
+            }
+            if (extra.isEmpty()) return inline
+            return InlineText(inline.text, inline.map, inline.atoms, inline.hardBreaks, (inline.styles + extra).sortedBy { it.rendered.start })
+        }
+        return blocks.map { b ->
+            val inline = styled(b.inline, b.source)
+            val rows = b.rows.map { r -> TableRow(r.source, r.cells, r.inlines.mapIndexed { i, x -> styled(x, r.cells.getOrElse(i) { r.source })!! }, r.header) }
+            if (inline === b.inline && b.rows.isEmpty()) b else Block(b.kind, b.source, inline, b.lines, rows, b.context, b.content)
+        }
     }
 
     /** Destinations of all IMAGE nodes, inline or reference style, in document order. */
@@ -278,6 +330,11 @@ object MarkdownParser {
                 }
             }
             val inline = InlineBuilder(src, defs).apply { children(n) }.build()
+            // A paragraph that a diff view hides entirely (SPEC.md → Diffs) renders as nothing.
+            if (inline.text.isBlank()) {
+                markup += Span(n.startOffset, n.endOffset)
+                return
+            }
             markup += inline.map.gapSpans()
             blocks += Block(BlockKind.PROSE, Span(n.startOffset, n.endOffset), inline, context = takeContext())
         }
@@ -544,7 +601,7 @@ object MarkdownParser {
                 b.structureGap(line, t)
                 var e = nl
                 if (e > t && src[e - 1] == '\r') e--
-                b.text(src, t, e)
+                textSkippingHidden(b, src, t, e)
                 b.structureGap(e, nl)
                 if (nl >= span.end) break
                 b.mapped("\n", nl, nl + 1)
@@ -778,7 +835,7 @@ object MarkdownParser {
             var runStart = start
             while (i < end) {
                 if (src[i] == '\\' && i + 1 < end && isAsciiPunct(src[i + 1])) {
-                    b.text(src, runStart, i)
+                    textSkippingHidden(b, src, runStart, i)
                     b.structureGap(i, i + 1)
                     runStart = i + 1
                     i += 2
@@ -786,7 +843,7 @@ object MarkdownParser {
                     i++
                 }
             }
-            b.text(src, runStart, end)
+            textSkippingHidden(b, src, runStart, end)
             lineStart = false
             lastWasHardBreak = false
         }

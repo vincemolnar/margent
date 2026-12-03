@@ -52,6 +52,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.map
 import app.margent.data.DraftStore
+import app.margent.core.diff.CriticMarkup
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.UUID
@@ -68,6 +69,8 @@ class LoadedDocument(
     val buildMs: Long,
     /** Where images resolve (a document from a zip); null for a single file. */
     val bundle: app.margent.data.BundleRef? = null,
+    /** SPEC.md → Diffs: the text carries CriticMarkup changes (Original / Edited / Diff views). */
+    val hasChanges: Boolean = false,
 ) {
     val tooLarge: Boolean get() = document == null
     val title: String get() = entity.displayName
@@ -146,7 +149,8 @@ class ReaderViewModel(app: Application, private val documentId: Long) : AndroidV
                     } else {
                         // SPEC.md → Language: the reader's choice, else Android's on-device detector.
                         val language = override ?: LanguageDetector.guess(getApplication(), opened.text)
-                        DocumentBuilder(container.segmenter, SentenceRules(extra)).build(opened.text, opened.isMarkdown, language)
+                        val view = if (opened.isMarkdown && CriticMarkup.hasChanges(opened.text)) _changeView.value else null
+                        DocumentBuilder(container.segmenter, SentenceRules(extra)).build(opened.text, opened.isMarkdown, language, view)
                     }
                     LoadedDocument(
                         entity = opened.entity.copy(languageOverride = override),
@@ -157,6 +161,7 @@ class ReaderViewModel(app: Application, private val documentId: Long) : AndroidV
                         language = doc?.language ?: override ?: "en",
                         buildMs = SystemClock.elapsedRealtime() - t0,
                         bundle = opened.bundle,
+                        hasChanges = opened.isMarkdown && CriticMarkup.hasChanges(opened.text),
                     )
                 }
                 if (opened.changedOutside) reAnchorAfterExternalEdit(opened.text)
@@ -172,6 +177,10 @@ class ReaderViewModel(app: Application, private val documentId: Long) : AndroidV
                 }
                 val restoredNote = if (first) restoreNoteDraft(loaded) else null
                 _state.value = ReaderState.Ready(loaded)
+                if (editAfterLoad) {
+                    editAfterLoad = false
+                    enterEdit()
+                }
                 if (first) {
                     restoredNote?.let { draft ->
                         startDraft(draft, restored = true)
@@ -198,6 +207,55 @@ class ReaderViewModel(app: Application, private val documentId: Long) : AndroidV
                 }
             } catch (e: Exception) {
                 _state.value = ReaderState.Failed(e.message ?: e.javaClass.simpleName)
+            }
+        }
+    }
+
+    // ── Diffs (SPEC.md → Diffs) ──────────────────────────────────────────────
+
+    private val _changeView = MutableStateFlow(CriticMarkup.View.DIFF)
+    val changeView: StateFlow<CriticMarkup.View> = _changeView.asStateFlow()
+
+    /** Original, Edited, or Diff: the document is rebuilt, the selection stays on the same text. */
+    fun setChangeView(view: CriticMarkup.View) {
+        if (view == _changeView.value) return
+        _changeView.value = view
+        load()
+    }
+
+    private var editAfterLoad = false
+
+    /**
+     * "Accept Claude's changes and edit": the edited text (marks resolved) is written to the
+     * document, notes are mapped onto it, it becomes the original for edit tracking, and the
+     * editor opens once the document is reloaded.
+     */
+    fun acceptChangesAndEdit() {
+        val doc = (_state.value as? ReaderState.Ready)?.doc ?: return
+        val r = CriticMarkup.resolve(doc.source, accept = true)
+        val mapped = annotations.value.map { a ->
+            if (a.status != AnchorStatus.ANCHORED) {
+                a
+            } else {
+                val s = r.toResolved(a.target.start)
+                val e = maxOf(s, r.toResolved(a.target.end))
+                a.copy(target = AnnotationTarget.of(r.text, a.target.unitKind, s, e))
+            }
+        }
+        val docId = documentId
+        viewModelScope.launch {
+            when (val res = container.persist { container.documents.save(docId, r.text, currentSha, overwrite = false) }) {
+                is SaveResult.Saved -> {
+                    container.persist {
+                        container.annotations.saveAll(docId, mapped)
+                        container.documents.setOriginal(docId, r.text)
+                    }
+                    currentSha = res.sha256
+                    editAfterLoad = true
+                    load()
+                }
+                SaveResult.Conflict -> _message.value = "The file changed on disk since it was opened; open it again first."
+                SaveResult.NotWritable -> _message.value = "Margent cannot write to this file. Open a copy to edit it."
             }
         }
     }

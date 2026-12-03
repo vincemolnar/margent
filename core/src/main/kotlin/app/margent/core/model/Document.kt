@@ -26,7 +26,7 @@ data class StyleSpan(val rendered: Span, val kind: Kind, val value: String? = nu
      * SUB/SUP/SANS/MONO come from math and HTML (`<sub>`, `<sup>`); SMALLCAPS from
      * `<span class="smallcaps">`; FOOTNOTE marks a footnote reference.
      */
-    enum class Kind { EMPHASIS, STRONG, STRIKE, CODE, LINK, HTML, SUB, SUP, SANS, MONO, SMALLCAPS, COLOR, MATH, FOOTNOTE }
+    enum class Kind { EMPHASIS, STRONG, STRIKE, CODE, LINK, HTML, SUB, SUP, SANS, MONO, SMALLCAPS, COLOR, MATH, FOOTNOTE, DELETED, INSERTED }
 }
 
 /** An inline element that segmentation must not split. */

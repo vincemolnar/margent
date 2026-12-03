@@ -32,22 +32,36 @@ import app.margent.data.ExportService.ReviewFormat
 
 /** SPEC.md → Export → Trigger: options, then Share or Save to…. */
 @Composable
-fun ExportDialog(hasImages: Boolean, onDismiss: () -> Unit, onShare: (ExportOptions) -> Unit, onSaveTo: (ExportOptions) -> Unit) {
+fun ExportDialog(
+    hasImages: Boolean,
+    hasAudio: Boolean,
+    hasDetached: Boolean,
+    hasEdits: Boolean,
+    onDismiss: () -> Unit,
+    onShare: (ExportOptions) -> Unit,
+    onSaveTo: (ExportOptions) -> Unit,
+) {
     var snapshot by remember { mutableStateOf(true) }
     var audio by remember { mutableStateOf(true) }
     var orphaned by remember { mutableStateOf(true) }
     var images by remember { mutableStateOf(true) }
-    val options = ExportOptions(snapshot, audio, orphaned, includeImages = images)
+    var edits by remember { mutableStateOf(true) }
+    // SPEC.md → Edit tracking: an option with nothing to include is disabled (and off).
+    val options = ExportOptions(
+        snapshot, audio && hasAudio, orphaned && hasDetached,
+        includeImages = images && hasImages, includeEdits = edits && hasEdits,
+    )
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Export notes") },
         text = {
             Column {
                 Check("Include document snapshot", snapshot) { snapshot = it }
-                Check("Include audio", audio) { audio = it }
-                Check("Include detached notes", orphaned) { orphaned = it }
-                // Images travel with the snapshot (their paths are relative to it).
-                if (hasImages && snapshot) Check("Include images", images) { images = it }
+                Check("Include audio", audio && hasAudio, enabled = hasAudio) { audio = it }
+                Check("Include detached notes", orphaned && hasDetached, enabled = hasDetached) { orphaned = it }
+                // Images and the edits diff travel with the snapshot (images' paths are relative to it).
+                Check("Include images", images && hasImages && snapshot, enabled = hasImages && snapshot) { images = it }
+                Check("Include my edits", edits && hasEdits && snapshot, enabled = hasEdits && snapshot) { edits = it }
             }
         },
         confirmButton = { TextButton(onClick = { onShare(options) }) { Text("Share") } },
@@ -61,10 +75,10 @@ fun ExportDialog(hasImages: Boolean, onDismiss: () -> Unit, onShare: (ExportOpti
 }
 
 @Composable
-private fun Check(label: String, checked: Boolean, onChange: (Boolean) -> Unit) {
-    Row(Modifier.fillMaxWidth().clickable { onChange(!checked) }, verticalAlignment = Alignment.CenterVertically) {
-        Checkbox(checked = checked, onCheckedChange = onChange)
-        Text(label)
+private fun Check(label: String, checked: Boolean, enabled: Boolean = true, onChange: (Boolean) -> Unit) {
+    Row(Modifier.fillMaxWidth().clickable(enabled = enabled) { onChange(!checked) }, verticalAlignment = Alignment.CenterVertically) {
+        Checkbox(checked = checked, onCheckedChange = onChange, enabled = enabled)
+        Text(label, color = if (enabled) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f))
     }
 }
 

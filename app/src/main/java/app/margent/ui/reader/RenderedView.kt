@@ -415,6 +415,9 @@ private fun styled(inline: InlineText, codeBg: Color, link: Color): AnnotatedStr
             StyleSpan.Kind.SMALLCAPS -> SpanStyle(fontFeatureSettings = "smcp, c2sc")
             StyleSpan.Kind.COLOR -> SpanStyle(color = s.value?.let(::cssColor) ?: Color.Unspecified)
             StyleSpan.Kind.MATH -> SpanStyle(fontFamily = FontFamily.Serif)
+            // SPEC.md → Diffs: colour plus line, so the diff reads without colour too.
+            StyleSpan.Kind.DELETED -> SpanStyle(color = Color(0xFFD32F2F), textDecoration = TextDecoration.LineThrough)
+            StyleSpan.Kind.INSERTED -> SpanStyle(color = Color(0xFF2E7D32), textDecoration = TextDecoration.Underline)
         }
         addStyle(style, s.rendered.start, s.rendered.end)
     }

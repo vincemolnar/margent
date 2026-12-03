@@ -11,6 +11,10 @@ import app.margent.core.export.Exporter
 import app.margent.core.export.ImportBundle
 import app.margent.core.export.Importer
 import app.margent.core.export.Review
+import app.margent.core.diff.CriticMarkup
+import app.margent.core.model.AnnotationTarget
+import app.margent.core.segment.DocumentBuilder
+import app.margent.app
 import app.margent.core.media.DocumentBundle
 import app.margent.core.media.ImageRef
 import app.margent.core.model.AnchorStatus
@@ -50,13 +54,14 @@ class ExportService(
         clips: List<Clip>,
         options: ExportOptions,
         images: Map<String, ByteArray> = emptyMap(),
+        extras: Map<String, ByteArray> = emptyMap(),
     ): File = withContext(Dispatchers.IO) {
         val now = System.currentTimeMillis()
         val exported = exportClips(clips)
         val collection = Exporter.collection(source, name, language, appVersion, notes, exported, options, now)
         val file = File(dir, Exporter.zipName(name, now))
         file.outputStream().use { out ->
-            Exporter.writeZip(out, collection, source, exported, options, images) { c ->
+            Exporter.writeZip(out, collection, source, exported, options, images, extras) { c ->
                 annotations.clipFile(c.annotationId, c.id).takeIf { it.exists() }?.readBytes()
             }
         }
@@ -102,10 +107,42 @@ class ExportService(
     /** The review text (annotated Markdown or notes only). */
     fun reviewText(format: ReviewFormat, doc: Document, name: String, notes: List<Annotation>, clips: List<Clip>, instruction: String?): String {
         val reviewed = Exporter.iso(System.currentTimeMillis())
+        val (d, n) = accepted(doc, notes)
         return when (format) {
-            ReviewFormat.NOTES_ONLY -> Review.notesOnly(doc.source, name, reviewed, notes, voiceMap(clips), instruction)
-            else -> Review.annotated(doc, name, reviewed, notes, voiceMap(clips), instruction)
+            ReviewFormat.NOTES_ONLY -> Review.notesOnly(d.source, name, reviewed, n, voiceMap(clips), instruction)
+            else -> Review.annotated(d, name, reviewed, n, voiceMap(clips), instruction)
         }
+    }
+
+    /**
+     * SPEC.md → Diffs: a document with Claude's CriticMarkup changes is reviewed on its edited
+     * text (changes accepted), with the notes mapped onto it.
+     */
+    fun accepted(doc: Document, notes: List<Annotation>): Pair<Document, List<Annotation>> {
+        if (!CriticMarkup.hasChanges(doc.source)) return doc to notes
+        val r = CriticMarkup.resolve(doc.source, accept = true)
+        val d = DocumentBuilder(context.app.segmenter).build(r.text, true, doc.language)
+        val mapped = notes.map { a ->
+            if (a.status != AnchorStatus.ANCHORED) {
+                a
+            } else {
+                val s = r.toResolved(a.target.start)
+                val e = maxOf(s, r.toResolved(a.target.end))
+                a.copy(target = AnnotationTarget.of(r.text, a.target.unitKind, s, e))
+            }
+        }
+        return d to mapped
+    }
+
+    /** The text the annotated-review dialog checks for CriticMarkup of its own (comments, highlights). */
+    fun reviewSource(source: String): String =
+        if (CriticMarkup.hasChanges(source)) CriticMarkup.resolve(source, accept = true).text else source
+
+    /** `document.diff.md` for the bundle: the in-app edits since first opening, or null when there are none. */
+    suspend fun editsDiff(documentId: Long, current: String): String? {
+        val original = documents.original(documentId) ?: return null
+        if (original == current) return null
+        return withContext(Dispatchers.Default) { CriticMarkup.markEdits(original, current) }
     }
 
     /** `<docname>.review.md` in the cache, for sharing. */

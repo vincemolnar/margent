@@ -7,6 +7,7 @@ import app.margent.core.model.InlineText
 import app.margent.core.model.Sentence
 import app.margent.core.model.Span
 import app.margent.core.model.Word
+import app.margent.core.diff.CriticMarkup
 import app.margent.core.parse.MarkdownParser
 import app.margent.core.parse.PlainTextParser
 
@@ -18,12 +19,51 @@ class DocumentBuilder(
     private val segmenter: Segmenter,
     private val rules: SentenceRules = SentenceRules(),
 ) {
-    fun build(source: String, markdown: Boolean, language: String? = null): Document {
+    /** [view]: which side of a document's CriticMarkup changes to show (SPEC.md → Diffs). */
+    fun build(source: String, markdown: Boolean, language: String? = null, view: CriticMarkup.View? = null): Document {
         val lang = language ?: LanguageGuess.guess(source)
-        val parsed = if (markdown) MarkdownParser.parse(source) else PlainTextParser.parse(source)
+        val parsed = if (markdown) MarkdownParser.parse(source, view) else PlainTextParser.parse(source)
         val sentences = ArrayList<Sentence>()
         parsed.blocks.forEachIndexed { index, block -> units(source, block, index, lang, sentences) }
-        return Document(source, parsed.blocks, sentences, parsed.markup, lang, parsed.images)
+        // Deleted text is shown in the original and diff views but never holds units.
+        // Units never cover deleted text (no notes on it), the marks, or text the view hides
+        // (additions in the original view); sentence widening over hidden text would.
+        val deleted = if (markdown && view != null) {
+            CriticMarkup.changes(source).flatMap { c ->
+                listOfNotNull(c.deleted) + c.delimiters + (if (view == CriticMarkup.View.ORIGINAL) listOfNotNull(c.inserted) else emptyList())
+            }
+        } else {
+            emptyList()
+        }
+        val kept = if (deleted.isEmpty()) sentences else sentences.mapNotNull { withoutDeleted(source, it, deleted) }
+        return Document(source, parsed.blocks, kept, parsed.markup, lang, parsed.images)
+    }
+
+    /**
+     * [s] without deleted text: words lose their deleted parts, the sentence is trimmed to its
+     * kept ends; null when nothing with a letter or digit is left.
+     */
+    private fun withoutDeleted(src: String, s: Sentence, deleted: List<Span>): Sentence? {
+        fun isDeleted(i: Int) = deleted.any { i >= it.start && i < it.end }
+        fun hasContent(a: Int, b: Int) = (a until b).any { !isDeleted(it) && src[it].isLetterOrDigit() }
+        if (!hasContent(s.start, s.end)) return null
+        var start = s.start
+        while (start < s.end && (isDeleted(start) || src[start].isWhitespace() || src[start] == CriticMarkup.HIDDEN)) start++
+        var end = s.end
+        while (end > start && (isDeleted(end - 1) || src[end - 1].isWhitespace())) end--
+        val words = s.words.flatMap { w ->
+            val pieces = ArrayList<Word>()
+            var a = w.start
+            while (a < w.end) {
+                while (a < w.end && isDeleted(a)) a++
+                var b = a
+                while (b < w.end && !isDeleted(b)) b++
+                if (b > a && hasContent(a, b)) pieces += Word(a, b)
+                a = b
+            }
+            pieces
+        }
+        return s.copy(start = start, end = end, words = words)
     }
 
     private fun units(src: String, block: Block, index: Int, lang: String, out: MutableList<Sentence>) {

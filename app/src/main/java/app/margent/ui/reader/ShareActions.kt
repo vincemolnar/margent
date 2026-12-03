@@ -7,6 +7,7 @@ import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -67,9 +68,18 @@ fun rememberShareActions(vm: ReaderViewModel, documentId: Long): ShareActions {
 
     suspend fun zip(options: ExportOptions): File? {
         val doc = loaded() ?: return null
-        val images = context.app.exports.imageFiles(doc.bundle, doc.document?.images.orEmpty())
-        return context.app.exports.exportZip(documentId, doc.source, doc.title, doc.language, vm.annotations.value, vm.clips.value, options, images)
+        val exports = context.app.exports
+        val images = exports.imageFiles(doc.bundle, doc.document?.images.orEmpty())
+        // SPEC.md → Edit tracking: the annotated review and (optionally) the edits diff ride along.
+        val extras = LinkedHashMap<String, ByteArray>()
+        doc.document?.let { d ->
+            extras["document.review.md"] = exports.reviewText(ReviewFormat.ANNOTATED, d, doc.title, vm.annotations.value, vm.clips.value, null).toByteArray()
+        }
+        if (options.includeEdits) exports.editsDiff(documentId, doc.source)?.let { extras["document.diff.md"] = it.toByteArray() }
+        return exports.exportZip(documentId, doc.source, doc.title, doc.language, vm.annotations.value, vm.clips.value, options, images, extras)
     }
+
+    var hasEdits by remember { mutableStateOf(false) }
 
     val saveZipTo = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { uri ->
         val doc = loaded()
@@ -86,8 +96,14 @@ fun rememberShareActions(vm: ReaderViewModel, documentId: Long): ShareActions {
 
     actions.dialogs = {
         if (actions.showExport) {
+            LaunchedEffect(Unit) {
+                hasEdits = loaded()?.let { context.app.exports.editsDiff(documentId, it.source) } != null
+            }
             ExportDialog(
                 hasImages = loaded()?.document?.images?.isNotEmpty() == true,
+                hasAudio = vm.clips.value.isNotEmpty(),
+                hasDetached = vm.annotations.value.any { it.status == app.margent.core.model.AnchorStatus.ORPHANED },
+                hasEdits = hasEdits,
                 onDismiss = { actions.showExport = false },
                 onShare = { options ->
                     actions.showExport = false
@@ -112,7 +128,7 @@ fun rememberShareActions(vm: ReaderViewModel, documentId: Long): ShareActions {
                 actions.showReview = false
             } else {
                 ShareReviewDialog(
-                    hasCriticMarkup = Review.sourceHasCriticMarkup(doc.source),
+                    hasCriticMarkup = Review.sourceHasCriticMarkup(context.app.exports.reviewSource(doc.source)),
                     instruction = prefs.getString("doc-$documentId", "").orEmpty(),
                     onDismiss = { actions.showReview = false },
                     onShare = { format, instruction ->

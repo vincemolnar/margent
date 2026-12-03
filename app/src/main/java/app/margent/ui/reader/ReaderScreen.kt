@@ -87,6 +87,7 @@ import androidx.compose.material3.IconButton
 import app.margent.settings.ReaderSettings
 import app.margent.ui.AppIcons
 import app.margent.ui.LanguageMenu
+import app.margent.core.diff.CriticMarkup
 import app.margent.ui.flag
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
@@ -155,6 +156,8 @@ fun ReaderScreen(
     }
     var showInfo by remember { mutableStateOf(false) }
     var showNotes by remember { mutableStateOf(false) }
+    var confirmAccept by remember { mutableStateOf(false) }
+    val changeView by vm.changeView.collectAsStateWithLifecycle()
     var sheetTop by remember { mutableFloatStateOf(0f) }
     var focusRequest by remember { mutableStateOf<Pair<Int, Int?>?>(null) }
 
@@ -203,7 +206,10 @@ fun ReaderScreen(
             onLanguage = vm::setLanguage,
             rendered = if (ready?.document != null && ready.isMarkdown) rendered else null,
             onRendered = vm::setRendered,
-            onEdit = if (ready != null && !ready.tooLarge) ({ vm.enterEdit() }) else null,
+            // SPEC.md → Diffs: a document with Claude's changes is accepted before editing.
+            onEdit = if (ready != null && !ready.tooLarge) ({ if (ready.hasChanges) confirmAccept = true else vm.enterEdit() }) else null,
+            changeView = if (ready?.hasChanges == true) changeView else null,
+            onChangeView = vm::setChangeView,
             onNotes = { showNotes = true },
             onSettings = onOpenSettings,
             onInfo = { showInfo = true },
@@ -257,6 +263,15 @@ fun ReaderScreen(
             )
         }
         if (showInfo && ready != null) InfoDialog(ready, annotations.size) { showInfo = false }
+        if (confirmAccept) {
+            AlertDialog(
+                onDismissRequest = { confirmAccept = false },
+                title = { Text("Accept Claude's changes and edit?") },
+                text = { Text("The marked changes are applied (deletions removed, additions kept) and the document is saved that way. Your notes stay on their text.") },
+                confirmButton = { TextButton(onClick = { confirmAccept = false; vm.acceptChangesAndEdit() }) { Text("Accept and edit") } },
+                dismissButton = { TextButton(onClick = { confirmAccept = false }) { Text("Cancel") } },
+            )
+        }
         // SPEC.md → Crash safety: unsaved edits left by a crash are offered back on opening.
         val recovery by vm.editRecovery.collectAsStateWithLifecycle()
         recovery?.let { r ->
@@ -317,6 +332,9 @@ private fun TopBar(
     onRendered: (Boolean) -> Unit,
     /** Review → Edit; null when editing is not possible (over 1 MB). */
     onEdit: (() -> Unit)?,
+    /** SPEC.md → Diffs: the current view when the document has CriticMarkup changes, else null. */
+    changeView: CriticMarkup.View? = null,
+    onChangeView: (CriticMarkup.View) -> Unit = {},
     onNotes: () -> Unit,
     onSettings: () -> Unit,
     onInfo: () -> Unit,
@@ -350,6 +368,25 @@ private fun TopBar(
                         Icon(AppIcons.Code, contentDescription = "Show the raw source")
                     } else {
                         Icon(AppIcons.Visibility, contentDescription = "Show rendered")
+                    }
+                }
+            }
+            if (changeView != null) {
+                Box {
+                    var open by remember { mutableStateOf(false) }
+                    val labels = listOf(CriticMarkup.View.DIFF to "Diff", CriticMarkup.View.EDITED to "Edited", CriticMarkup.View.ORIGINAL to "Original")
+                    TextButton(onClick = { open = true }) { Text(labels.first { it.first == changeView }.second) }
+                    DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+                        for ((v, label) in labels) {
+                            DropdownMenuItem(
+                                text = { Text(label) },
+                                trailingIcon = { if (v == changeView) Icon(AppIcons.Check, contentDescription = "Selected") },
+                                onClick = {
+                                    open = false
+                                    onChangeView(v)
+                                },
+                            )
+                        }
                     }
                 }
             }
