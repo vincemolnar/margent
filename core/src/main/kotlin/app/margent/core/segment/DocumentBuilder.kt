@@ -35,7 +35,14 @@ class DocumentBuilder(
         } else {
             emptyList()
         }
-        val kept = if (deleted.isEmpty()) sentences else sentences.mapNotNull { withoutDeleted(source, it, deleted) }
+        val kept = if (deleted.isEmpty()) {
+            sentences
+        } else {
+            // One lookup table: a check per character against every span was quadratic.
+            val isDeleted = BooleanArray(source.length)
+            for (d in deleted) for (i in d.start until d.end) isDeleted[i] = true
+            sentences.mapNotNull { withoutDeleted(source, it, isDeleted) }
+        }
         return Document(source, parsed.blocks, kept, parsed.markup, lang, parsed.images)
     }
 
@@ -43,8 +50,8 @@ class DocumentBuilder(
      * [s] without deleted text: words lose their deleted parts, the sentence is trimmed to its
      * kept ends; null when nothing with a letter or digit is left.
      */
-    private fun withoutDeleted(src: String, s: Sentence, deleted: List<Span>): Sentence? {
-        fun isDeleted(i: Int) = deleted.any { i >= it.start && i < it.end }
+    private fun withoutDeleted(src: String, s: Sentence, deleted: BooleanArray): Sentence? {
+        fun isDeleted(i: Int) = deleted[i]
         fun hasContent(a: Int, b: Int) = (a until b).any { !isDeleted(it) && src[it].isLetterOrDigit() }
         if (!hasContent(s.start, s.end)) return null
         var start = s.start

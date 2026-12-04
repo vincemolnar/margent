@@ -16,6 +16,9 @@ object CriticMarkup {
     /** Stands for hidden text in a masked source; the parser renders a run of it as nothing. */
     const val HIDDEN = ''
 
+    /** A Markua attribute line, as the parser recognises it (MarkdownParser's MARKUA_ATTR). */
+    private val STRUCTURAL_ATTR = Regex("""\{(?:#[^\s{}]+|/?[A-Za-z][\w-]*(?:\s*[:,][^{}]*)?)\}""")
+
     private val MARK = Regex("""\{--([\s\S]*?)--\}|\{\+\+([\s\S]*?)\+\+\}|\{~~([\s\S]*?)~>([\s\S]*?)~~\}""")
 
     fun hasChanges(source: String): Boolean = MARK.containsMatchIn(source)
@@ -71,14 +74,35 @@ object CriticMarkup {
                 chars[i] = HIDDEN
             }
         }
+        fun lineStart(i: Int) = source.lastIndexOf('\n', i - 1) + 1
+        fun lineEnd(i: Int) = source.indexOf('\n', i).let { if (it < 0) source.length else it }
+        fun onlyDelimitersOrSpaces(from: Int, to: Int) = (from until to).all { delimiterAt[it] || source[it] == ' ' || source[it] == '\r' }
+
+        /** The line's text without change delimiters, trimmed. */
+        fun lineContent(i: Int): String {
+            val a = lineStart(i)
+            val b = lineEnd(i)
+            return buildString { for (j in a until b) if (!delimiterAt[j]) append(source[j]) }.trim()
+        }
+
+        /**
+         * A line whose meaning depends on nothing following it on the line: a code fence, a
+         * Markua attribute line, or a table row.
+         */
+        fun structural(i: Int): Boolean {
+            val t = lineContent(i)
+            return t.startsWith("```") || t.startsWith("~~~") || STRUCTURAL_ATTR.matches(t) || (t.length > 1 && t.first() == '|' && t.last() == '|')
+        }
+
         for (c in all) {
             for (d in c.delimiters) {
-                // At a line's start or end a delimiter becomes spaces, so block markers keep
-                // their place and table rows end in '|'.
-                val atLineStart = d.start == 0 || source[d.start - 1] == '\n'
-                // Spaces at a line end only in a table row: elsewhere, trailing spaces would be
-                // rendered text, or (two or more) a Markdown hard line break.
-                val atLineEnd = (d.end == source.length || source[d.end] == '\n' || source[d.end] == '\r') && tableRowContent(d.start) != null
+                // A delimiter at a line's start becomes spaces, so block markers keep their place
+                // (at most three spaces of indent).
+                val atLineStart = onlyDelimitersOrSpaces(lineStart(d.start), d.start)
+                // At a line's end, spaces only on a structural line (a fence must end in nothing
+                // but spaces, a table row in '|', an attribute line in '}'). In prose they would
+                // stay in the text, or (two or more) become a Markdown hard line break.
+                val atLineEnd = onlyDelimitersOrSpaces(d.end, lineEnd(d.end)) && structural(d.start)
                 for (i in d.start until d.end) chars[i] = if (atLineStart || atLineEnd) ' ' else HIDDEN
             }
             when (view) {

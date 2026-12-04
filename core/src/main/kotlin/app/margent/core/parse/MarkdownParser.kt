@@ -240,14 +240,19 @@ object MarkdownParser {
         private fun markuaParagraph(n: ASTNode): Boolean {
             val lines = lineSpans(Span(n.startOffset, n.endOffset))
             if (lines.isEmpty()) return false
-            fun isAttr(s: Span) = MARKUA_ATTR.matches(src.substring(s.start, s.end))
+            // Text a diff view hides (SPEC.md → Diffs) does not count: a line made only of it is
+            // nothing, and an attribute line is recognised with hidden text around it.
+            fun text(s: Span) = src.substring(s.start, s.end).replace(CriticMarkup.HIDDEN.toString(), "")
+            fun isAttr(s: Span) = MARKUA_ATTR.matches(text(s))
+            fun isHidden(s: Span) = text(s).isBlank()
+            if (lines.none(::isAttr)) return false
             var head = 0
-            while (head < lines.size && isAttr(lines[head])) head++
+            while (head < lines.size && (isAttr(lines[head]) || isHidden(lines[head]))) head++
             var tail = lines.size
-            while (tail > head && isAttr(lines[tail - 1])) tail--
+            while (tail > head && (isAttr(lines[tail - 1]) || isHidden(lines[tail - 1]))) tail--
             if (head == 0 && tail == lines.size) return false
-            val headText = lines.take(head).joinToString(" ") { src.substring(it.start, it.end) }
-            val tailText = lines.drop(tail).joinToString(" ") { src.substring(it.start, it.end) }
+            val headText = lines.take(head).joinToString(" ") { text(it) }
+            val tailText = lines.drop(tail).joinToString(" ") { text(it) }
             val opensBlurb = MARKUA_BLURB_OPEN.containsMatchIn(headText)
             val closesBlurb = MARKUA_BLURB_CLOSE.containsMatchIn(tailText) || MARKUA_BLURB_CLOSE.containsMatchIn(headText)
             val quoted = inBlurb || opensBlurb
@@ -262,7 +267,8 @@ object MarkdownParser {
             markup += Span(contentEnd, n.endOffset)
             val kids = n.children.filter { it.startOffset >= contentStart && it.endOffset <= contentEnd }
             val meaningful = kids.filter { it.type.name != "WHITE_SPACE" && it.type.name != "EOL" }
-            val title = MARKUA_TITLE.find(headText)?.groupValues?.get(1)
+            // The last title: in the diff view a replaced attribute line shows the old line, then the new one.
+            val title = MARKUA_TITLE.findAll(headText).lastOrNull()?.groupValues?.get(1)
             val nested: (BlockContext) -> BlockContext = { if (quoted) it.copy(quoteDepth = it.quoteDepth + 1) else it }
             if (meaningful.size == 1 && meaningful[0].type.name == "IMAGE") {
                 val img = meaningful[0]
